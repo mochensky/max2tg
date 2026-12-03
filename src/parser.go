@@ -111,12 +111,12 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 			continue
 		}
 		startUTF16 := 0
-		if v, ok := elem["from"].(float64); ok {
-			startUTF16 = int(v)
+		if v, ok := parseInt(elem["from"]); ok {
+			startUTF16 = v
 		}
 		lengthUTF16 := 0
-		if v, ok := elem["length"].(float64); ok {
-			lengthUTF16 = int(v)
+		if v, ok := parseInt(elem["length"]); ok {
+			lengthUTF16 = v
 		}
 		if lengthUTF16 <= 0 {
 			continue
@@ -251,12 +251,12 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 			attachment.PhotoToken = photoToken
 		}
 		attachment.PhotoID = ParseID(attachData["photoId"])
-		if width, ok := attachData["width"].(float64); ok {
-			w := int(width)
+		if width, ok := parseInt(attachData["width"]); ok {
+			w := width
 			attachment.Width = &w
 		}
-		if height, ok := attachData["height"].(float64); ok {
-			h := int(height)
+		if height, ok := parseInt(attachData["height"]); ok {
+			h := height
 			attachment.Height = &h
 		}
 	case "video":
@@ -264,8 +264,8 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if token, ok := attachData["token"].(string); ok {
 			attachment.Token = token
 		}
-		if videoType, ok := attachData["videoType"].(float64); ok {
-			attachment.VideoType = int(videoType)
+		if videoType, ok := parseInt(attachData["videoType"]); ok {
+			attachment.VideoType = videoType
 		}
 		if thumbnail, ok := attachData["thumbnail"].(string); ok {
 			attachment.Thumbnail = thumbnail
@@ -273,24 +273,24 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if previewData, ok := attachData["previewData"].(string); ok {
 			attachment.PreviewData = &previewData
 		}
-		if duration, ok := attachData["duration"].(float64); ok {
-			d := int(duration)
+		if duration, ok := parseInt(attachData["duration"]); ok {
+			d := duration
 			attachment.Duration = &d
 		}
-		if width, ok := attachData["width"].(float64); ok {
-			w := int(width)
+		if width, ok := parseInt(attachData["width"]); ok {
+			w := width
 			attachment.Width = &w
 		}
-		if height, ok := attachData["height"].(float64); ok {
-			h := int(height)
+		if height, ok := parseInt(attachData["height"]); ok {
+			h := height
 			attachment.Height = &h
 		}
 	case "file":
 		if fileName, ok := attachData["name"].(string); ok {
 			attachment.FileName = fileName
 		}
-		if fileSize, ok := attachData["size"].(float64); ok {
-			attachment.FileSize = int(fileSize)
+		if fileSize, ok := parseInt(attachData["size"]); ok {
+			attachment.FileSize = fileSize
 		}
 		attachment.FileID = ParseID(attachData["fileId"])
 		if token, ok := attachData["token"].(string); ok {
@@ -307,8 +307,8 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if token, ok := attachData["token"].(string); ok {
 			attachment.AudioToken = token
 		}
-		if duration, ok := attachData["duration"].(float64); ok {
-			d := int(duration)
+		if duration, ok := parseInt(attachData["duration"]); ok {
+			d := duration
 			attachment.AudioDuration = &d
 		}
 		if transcriptionStatus, ok := attachData["transcriptionStatus"].(string); ok {
@@ -344,15 +344,8 @@ func parseForwardedMessage(linkData map[string]interface{}) *ForwardedMessage {
 	formatted := parseHTMLText(forwarded.Text, elements)
 	forwarded.FormattedHTMLText = &formatted
 
-	if timeVal, ok := messageData["time"].(float64); ok {
-		t := int64(timeVal)
-		forwarded.Time = &t
-	}
-	if msgType, ok := messageData["type"].(string); ok {
-		forwarded.Type = &msgType
-	}
-	if timeVal, ok := messageData["time"].(float64); ok {
-		t := int64(timeVal)
+	if timeVal, ok := parseInt64(messageData["time"]); ok {
+		t := timeVal
 		forwarded.Time = &t
 	}
 	if msgType, ok := messageData["type"].(string); ok {
@@ -453,12 +446,12 @@ func parseMessage(messageData map[string]interface{}, chatID int) Message {
 	if text, ok := messageData["text"].(string); ok {
 		msg.Text = text
 	}
-	if timeVal, ok := messageData["time"].(float64); ok {
-		t := int64(timeVal)
+	if timeVal, ok := parseInt64(messageData["time"]); ok {
+		t := timeVal
 		msg.Time = &t
 	}
-	if updateTime, ok := messageData["updateTime"].(float64); ok {
-		ut := int64(updateTime)
+	if updateTime, ok := parseInt64(messageData["updateTime"]); ok {
+		ut := updateTime
 		msg.UpdateTime = &ut
 	}
 	if msgType, ok := messageData["type"].(string); ok {
@@ -569,11 +562,11 @@ func parseProfile(payload map[string]interface{}) Me {
 	if videoChatHistory, ok := payload["videoChatHistory"].(bool); ok {
 		me.VideoChatHistory = videoChatHistory
 	}
-	if chatMarker, ok := payload["chatMarker"].(float64); ok {
-		me.ChatMarker = int(chatMarker)
+	if chatMarker, ok := parseInt(payload["chatMarker"]); ok {
+		me.ChatMarker = chatMarker
 	}
-	if timeVal, ok := payload["time"].(float64); ok {
-		t := int64(timeVal)
+	if timeVal, ok := parseInt64(payload["time"]); ok {
+		t := timeVal
 		me.Time = &t
 	}
 	if presence, ok := payload["presence"].(map[string]interface{}); ok {
@@ -607,16 +600,16 @@ func parseChat(chatData map[string]interface{}) Chat {
 			chat.Participants[key] = val
 		}
 	}
-	if created, ok := chatData["created"].(float64); ok {
-		c := int64(created)
+	if created, ok := parseInt64(chatData["created"]); ok {
+		c := created
 		chat.Created = &c
 	}
-	if modified, ok := chatData["modified"].(float64); ok {
-		m := int64(modified)
+	if modified, ok := parseInt64(chatData["modified"]); ok {
+		m := modified
 		chat.Modified = &m
 	}
-	if joinTime, ok := chatData["joinTime"].(float64); ok {
-		j := int64(joinTime)
+	if joinTime, ok := parseInt64(chatData["joinTime"]); ok {
+		j := joinTime
 		chat.JoinTime = &j
 	}
 	if ownerVal := chatData["owner"]; ownerVal != nil {

@@ -114,7 +114,12 @@ func (s *TelegramSender) CreateAutoRoute(maxChatID int, title string) (*ChatRout
 		return route, nil
 	}
 
-	topicID, err := s.CreateForumTopic(s.config.AutoTopicsChatID, title)
+	topicName := title
+	if s.config.Formatter != nil {
+		topicName = s.config.Formatter.TopicTitle(title, maxChatID)
+	}
+
+	topicID, err := s.CreateForumTopic(s.config.AutoTopicsChatID, topicName)
 	if err != nil {
 		return nil, err
 	}
@@ -913,7 +918,7 @@ func (s *TelegramSender) DeleteMessage(messageID int, maxChatID int) error {
 }
 
 func (s *TelegramSender) SendDebugMessage(text string, userID int64) error {
-	if userID == 0 {
+	if userID == 0 || strings.TrimSpace(text) == "" {
 		return nil
 	}
 	url := s.apiURL("sendMessage")
@@ -934,6 +939,16 @@ func (s *TelegramSender) SendDebugMessage(text string, userID int64) error {
 	}
 	defer resp.Body.Close()
 
-	_ = resp
+	body, _ := io.ReadAll(resp.Body)
+	var result struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("failed to parse Telegram response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	if !result.OK {
+		return fmt.Errorf("Telegram rejected debug message: %s", result.Description)
+	}
 	return nil
 }

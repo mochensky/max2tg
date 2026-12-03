@@ -1,0 +1,197 @@
+package src
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	maxWebURL           = "https://web.max.ru/"
+	yandexDownloadURL   = "https://browser.yandex.ru/download/?os=win&x64=1&full=1"
+	chromeVersionsURL   = "https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1"
+	versionCheckTimeout = 15 * time.Second
+	yandexChromiumLag   = 1
+)
+
+var (
+	appEntryPattern       = regexp.MustCompile(`_app/immutable/entry/app\.[\w-]+\.js`)
+	rootNodePattern       = regexp.MustCompile(`nodes/0\.[\w-]+\.js`)
+	maxAppVersionPattern  = regexp.MustCompile("`wss://[\\w.-]+/websocket`,[\\w$]+=`(\\d+(?:\\.\\d+){1,3})`")
+	yandexVersionPattern  = regexp.MustCompile(`/browser/yandex/(\d+)_(\d+)_(\d+)_(\d+)`)
+	chromeMajorPattern    = regexp.MustCompile(`Chrome/\d+\.0\.0\.0`)
+	yandexUAPattern       = regexp.MustCompile(`YaBrowser/[\d.]+`)
+	chromiumBrandPattern  = regexp.MustCompile(`"Chromium";v="\d+"`)
+	greaseBrandPattern    = regexp.MustCompile(`"Not[^"]*Brand";v="\d+"`)
+	yandexBrandPattern    = regexp.MustCompile(`"YaBrowser";v="[\d.]+"`)
+	greaseCharacters      = []string{" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"}
+	greaseBrandVersions   = []string{"8", "99", "24"}
+	versionCheckUserAgent = DefaultUserAgent
+)
+
+func UpdateClientVersions(cfg *Config) {
+	ua := cfg.UserAgent
+	if ua == nil || !ua.AutoUpdateEnabled() {
+		return
+	}
+
+	client, err := BuildHTTPClientWithProxy(GetMaxProxy(cfg), versionCheckTimeout)
+	if err != nil {
+		Logf("Failed to configure proxy for version check: %v", err)
+		client = &http.Client{Timeout: versionCheckTimeout}
+	}
+	versionCheckUserAgent = ua.UserAgent
+
+	if version, err := fetchMaxAppVersion(client); err != nil {
+		Logf("Failed to get the current MAX version, using %s from config: %v", ua.AppVersion, err)
+	} else if version != ua.AppVersion {
+		Logf("MAX version updated: %s -> %s", ua.AppVersion, version)
+		ua.AppVersion = version
+	}
+
+	if !yandexUAPattern.MatchString(ua.UserAgent) {
+		return
+	}
+
+	yandexVersion, err := fetchYandexVersion(client)
+	if err != nil {
+		Logf("Failed to get the current Yandex Browser version: %v", err)
+		return
+	}
+	chromeMajor, err := fetchChromeMajor(client)
+	if err != nil {
+		Logf("Failed to get the current Chromium version: %v", err)
+		return
+	}
+	chromeMajor -= yandexChromiumLag
+
+	userAgent := yandexUAPattern.ReplaceAllString(ua.UserAgent, "YaBrowser/"+yandexVersion)
+	userAgent = chromeMajorPattern.ReplaceAllString(userAgent, fmt.Sprintf("Chrome/%d.0.0.0", chromeMajor))
+	if userAgent == ua.UserAgent {
+		return
+	}
+
+	Logf("Yandex Browser version updated: %s -> %s", ua.UserAgent, userAgent)
+	ua.UserAgent = userAgent
+	ua.DeviceName = deviceNameFromUserAgent(userAgent)
+	if ua.SecChUA != "" {
+		parts := strings.Split(yandexVersion, ".")
+		secChUA := chromiumBrandPattern.ReplaceAllString(ua.SecChUA, fmt.Sprintf(`"Chromium";v="%d"`, chromeMajor))
+		secChUA = greaseBrandPattern.ReplaceAllString(secChUA, greaseBrand(chromeMajor))
+		secChUA = yandexBrandPattern.ReplaceAllString(secChUA, fmt.Sprintf(`"YaBrowser";v="%s.%s"`, parts[0], parts[1]))
+		ua.SecChUA = secChUA
+	}
+}
+
+func (ua *UserAgentConfig) AutoUpdateEnabled() bool {
+	return ua.AutoUpdate == nil || *ua.AutoUpdate
+}
+
+func greaseBrand(major int) string {
+	return fmt.Sprintf(`"Not%sA%sBrand";v="%s"`,
+		greaseCharacters[major%len(greaseCharacters)],
+		greaseCharacters[(major+1)%len(greaseCharacters)],
+		greaseBrandVersions[major%len(greaseBrandVersions)])
+}
+
+func fetchText(client *http.Client, url string, follow bool) (*http.Response, string, error) {
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("User-Agent", versionCheckUserAgent)
+
+	if !follow {
+		noRedirect := *client
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		client = &noRedirect
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+
+	if follow && resp.StatusCode != http.StatusOK {
+		return resp, "", fmt.Errorf("%s returned HTTP %d", url, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return resp, "", err
+	}
+	return resp, string(body), nil
+}
+
+func fetchMaxAppVersion(client *http.Client) (string, error) {
+	_, page, err := fetchText(client, maxWebURL, true)
+	if err != nil {
+		return "", err
+	}
+	entry := appEntryPattern.FindString(page)
+	if entry == "" {
+		return "", fmt.Errorf("application entry not found")
+	}
+
+	_, app, err := fetchText(client, maxWebURL+entry, true)
+	if err != nil {
+		return "", err
+	}
+	node := rootNodePattern.FindString(app)
+	if node == "" {
+		return "", fmt.Errorf("root node not found")
+	}
+
+	_, script, err := fetchText(client, maxWebURL+"_app/immutable/"+node, true)
+	if err != nil {
+		return "", err
+	}
+	match := maxAppVersionPattern.FindStringSubmatch(script)
+	if match == nil {
+		return "", fmt.Errorf("version not found")
+	}
+	return match[1], nil
+}
+
+func fetchYandexVersion(client *http.Client) (string, error) {
+	resp, _, err := fetchText(client, yandexDownloadURL, false)
+	if err != nil {
+		return "", err
+	}
+	match := yandexVersionPattern.FindStringSubmatch(resp.Header.Get("Location"))
+	if match == nil {
+		return "", fmt.Errorf("version not found in download link")
+	}
+	return strings.Join(match[1:], "."), nil
+}
+
+func fetchChromeMajor(client *http.Client) (int, error) {
+	_, body, err := fetchText(client, chromeVersionsURL, true)
+	if err != nil {
+		return 0, err
+	}
+	var result struct {
+		Versions []struct {
+			Version string `json:"version"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		return 0, err
+	}
+	if len(result.Versions) == 0 {
+		return 0, fmt.Errorf("no versions in response")
+	}
+	major, err := strconv.Atoi(strings.SplitN(result.Versions[0].Version, ".", 2)[0])
+	if err != nil {
+		return 0, err
+	}
+	return major, nil
+}

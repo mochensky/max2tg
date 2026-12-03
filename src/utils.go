@@ -23,14 +23,8 @@ func IsAudioFile(fileName string) bool {
 }
 
 func parseInt(v interface{}) (int, bool) {
-	switch t := v.(type) {
-	case float64:
-		return int(t), true
-	case int:
-		return t, true
-	default:
-		return 0, false
-	}
+	value, ok := parseInt64(v)
+	return int(value), ok
 }
 
 func GetMessageTime(message Message) int64 {
@@ -87,7 +81,7 @@ type mediaSource struct {
 	filePath  string
 	knownSize int64
 	sizeLimit int64
-	userAgent string
+	userAgent *UserAgentConfig
 	proxyCfg  *ProxyConfig
 }
 
@@ -106,7 +100,19 @@ func (s mediaSource) request(client *http.Client) (*http.Response, error) {
 		return nil, err
 	}
 
-	req.Header.Set("User-Agent", s.userAgent)
+	if s.userAgent != nil {
+		req.Header.Set("User-Agent", s.userAgent.UserAgent)
+		if s.userAgent.AcceptLanguage != "" {
+			req.Header.Set("Accept-Language", s.userAgent.AcceptLanguage)
+		}
+		if s.userAgent.SecChUA != "" {
+			req.Header.Set("sec-ch-ua", s.userAgent.SecChUA)
+			req.Header.Set("sec-ch-ua-mobile", "?0")
+		}
+		if s.userAgent.SecChUAPlatform != "" {
+			req.Header.Set("sec-ch-ua-platform", s.userAgent.SecChUAPlatform)
+		}
+	}
 	req.Header.Set("Accept-Encoding", "identity")
 	for _, line := range strings.Split(s.headers, "\n") {
 		if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
@@ -215,60 +221,53 @@ func fetchMedia(source mediaSource, maxRetries int, retryDelay time.Duration, sa
 	return nil
 }
 
-func DownloadPhoto(baseURL, photoToken string, photoID int, downloadPath string, userAgent string, proxyCfg *ProxyConfig, maxRetries int, retryDelay time.Duration, saveMedia bool, sizeLimit int64) *MediaFile {
-	return fetchMedia(mediaSource{
-		kind:      "photo",
-		id:        photoID,
-		url:       fmt.Sprintf("%s&sig=%s", baseURL, photoToken),
-		filePath:  filepath.Join(downloadPath, "images", fmt.Sprintf("%d.webp", photoID)),
-		sizeLimit: sizeLimit,
-		userAgent: userAgent,
-		proxyCfg:  proxyCfg,
-	}, maxRetries, retryDelay, saveMedia)
+func newMediaSource(cfg *Config, kind string, id int, url, headers, filePath string) mediaSource {
+	return mediaSource{
+		kind:      kind,
+		id:        id,
+		url:       url,
+		headers:   headers,
+		filePath:  filePath,
+		sizeLimit: cfg.GetTelegramFileSizeLimit(),
+		userAgent: cfg.UserAgent,
+		proxyCfg:  GetMaxProxy(cfg),
+	}
 }
 
-func DownloadVideo(urlStr string, videoID int, downloadPath string, videoHeaders string, userAgent string, proxyCfg *ProxyConfig, maxRetries int, retryDelay time.Duration, saveMedia bool, sizeLimit int64) *MediaFile {
-	return fetchMedia(mediaSource{
-		kind:      "video",
-		id:        videoID,
-		url:       urlStr,
-		headers:   videoHeaders,
-		filePath:  filepath.Join(downloadPath, "videos", fmt.Sprintf("%d.mp4", videoID)),
-		sizeLimit: sizeLimit,
-		userAgent: userAgent,
-		proxyCfg:  proxyCfg,
-	}, maxRetries, retryDelay, saveMedia)
+func fetchConfiguredMedia(cfg *Config, source mediaSource) *MediaFile {
+	return fetchMedia(source, cfg.MediaDownloadMaxRetries, cfg.MediaDownloadRetryDelay, cfg.SaveMedia)
 }
 
-func DownloadFile(urlStr string, fileID int, fileName string, fileSize int, downloadPath string, userAgent string, proxyCfg *ProxyConfig, maxRetries int, retryDelay time.Duration, saveMedia bool, sizeLimit int64) *MediaFile {
+func DownloadPhoto(cfg *Config, baseURL, photoToken string, photoID int) *MediaFile {
+	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "photo", photoID,
+		fmt.Sprintf("%s&sig=%s", baseURL, photoToken),
+		cfg.PhotoHeaders,
+		filepath.Join(cfg.DownloadPath, "images", fmt.Sprintf("%d.webp", photoID))))
+}
+
+func DownloadVideo(cfg *Config, urlStr string, videoID int) *MediaFile {
+	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "video", videoID, urlStr,
+		cfg.VideoHeaders,
+		filepath.Join(cfg.DownloadPath, "videos", fmt.Sprintf("%d.mp4", videoID))))
+}
+
+func DownloadFile(cfg *Config, urlStr string, fileID int, fileName string, fileSize int) *MediaFile {
 	safeName := SanitizeFilename(fileName)
 	if safeName == "" {
 		safeName = fmt.Sprintf("file-%d", fileID)
 	}
 
-	return fetchMedia(mediaSource{
-		kind:      "file",
-		id:        fileID,
-		url:       urlStr,
-		filePath:  filepath.Join(downloadPath, "files", fmt.Sprintf("%d-%s", fileID, safeName)),
-		knownSize: int64(fileSize),
-		sizeLimit: sizeLimit,
-		userAgent: userAgent,
-		proxyCfg:  proxyCfg,
-	}, maxRetries, retryDelay, saveMedia)
+	source := newMediaSource(cfg, "file", fileID, urlStr,
+		cfg.FileHeaders,
+		filepath.Join(cfg.DownloadPath, "files", fmt.Sprintf("%d-%s", fileID, safeName)))
+	source.knownSize = int64(fileSize)
+	return fetchConfiguredMedia(cfg, source)
 }
 
-func DownloadAudio(urlStr string, audioID int, downloadPath string, audioHeaders string, userAgent string, proxyCfg *ProxyConfig, maxRetries int, retryDelay time.Duration, saveMedia bool, sizeLimit int64) *MediaFile {
-	return fetchMedia(mediaSource{
-		kind:      "audio",
-		id:        audioID,
-		url:       urlStr,
-		headers:   audioHeaders,
-		filePath:  filepath.Join(downloadPath, "audio", fmt.Sprintf("%d.ogg", audioID)),
-		sizeLimit: sizeLimit,
-		userAgent: userAgent,
-		proxyCfg:  proxyCfg,
-	}, maxRetries, retryDelay, saveMedia)
+func DownloadAudio(cfg *Config, urlStr string, audioID int) *MediaFile {
+	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "audio", audioID, urlStr,
+		cfg.AudioHeaders,
+		filepath.Join(cfg.DownloadPath, "audio", fmt.Sprintf("%d.ogg", audioID))))
 }
 
 func CountVisibleCharacters(text string) int {

@@ -13,7 +13,7 @@ import (
 
 const (
 	AppName    = "max2tg"
-	AppVersion = "1.4.2"
+	AppVersion = "1.5.0"
 
 	DefaultEnvPath      = "data/.env"
 	DefaultDBPath       = "data/database.db"
@@ -43,18 +43,71 @@ const (
 	DefaultMediaDownloadMaxRetries = 5
 	DefaultMediaDownloadRetryDelay = 1 * time.Second
 
-	DefaultPingTimeout = 90 * time.Second
+	DefaultPingTimeout       = 90 * time.Second
+	DefaultAuthRetryInterval = 5 * time.Minute
+	DefaultClientEmulation   = false
+	DefaultReadMessages      = false
+	DefaultReadMessagesDelay = 2 * time.Second
 
-	DefaultUserAgent    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 YaBrowser/26.8.3.1016 Safari/537.36"
-	DefaultLocale       = "ru"
-	DefaultDeviceLocale = "ru"
-	DefaultOSVersion    = "Windows"
-	DefaultDeviceName   = "YandexBrowser"
-	DefaultUAAppVersion = "26.9.9"
-	DefaultScreen       = "1920x1080 1.0x"
-	DefaultUATimezone   = "Europe/Moscow"
+	DefaultUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36"
+	DefaultSecChUA         = `"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"`
+	DefaultSecChUAPlatform = `"Windows"`
+	DefaultAcceptLanguage  = "ru,en;q=0.9"
+	DefaultLocale          = "ru"
+	DefaultDeviceLocale    = "ru"
+	DefaultOSVersion       = "Windows"
+	DefaultDeviceName      = "Yandex Browser 26.11.2.1267"
+	DefaultUAAppVersion    = "26.12.1"
+	DefaultScreen          = "1080x1920 1.0x"
+	DefaultUATimezone      = "Europe/Moscow"
 
-	DefaultVideoHeaders = `Accept: video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5
+	DefaultVideoHeaders = `Accept: */*
+Accept-Encoding: identity
+Connection: keep-alive
+Range: bytes=0-
+Referer: https://web.max.ru/
+Sec-Fetch-Dest: video
+Sec-Fetch-Mode: no-cors
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Storage-Access: none`
+
+	DefaultAudioHeaders = `Accept: */*
+Accept-Encoding: identity
+Connection: keep-alive
+Range: bytes=0-
+Referer: https://web.max.ru/
+Sec-Fetch-Dest: audio
+Sec-Fetch-Mode: no-cors
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Storage-Access: none`
+
+	DefaultPhotoHeaders = `Accept: image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8
+Connection: keep-alive
+Referer: https://web.max.ru/
+Sec-Fetch-Dest: image
+Sec-Fetch-Mode: no-cors
+Sec-Fetch-Site: cross-site
+Sec-Fetch-Storage-Access: none`
+
+	DefaultFileHeaders = `Accept: */*
+Connection: keep-alive
+Origin: https://web.max.ru
+Referer: https://web.max.ru/
+Sec-Fetch-Dest: empty
+Sec-Fetch-Mode: cors
+Sec-Fetch-Site: cross-site`
+)
+
+var legacyDefaults = map[string][]string{
+	"user_agent": {
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 YaBrowser/26.3.0.0 Safari/537.36",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 YaBrowser/26.3.3.886 Safari/537.36",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 YaBrowser/26.8.3.1016 Safari/537.36",
+	},
+	"app_version": {"26.4.3", "26.4.7", "26.5.8", "26.9.9"},
+	"device_name": {"YandexBrowser"},
+	"screen":      {"1920x1080 1.0x"},
+	"video_headers": {`Accept: video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5
 Accept-Language: ru-RU,ru;q=0.5
 Range: bytes=0-
 Connection: keep-alive
@@ -68,9 +121,8 @@ Sec-GPC: 1
 Accept-Encoding: identity
 Priority: u=4
 Pragma: no-cache
-Cache-Control: no-cache`
-
-	DefaultAudioHeaders = `Accept: audio/webm,audio/ogg,audio/wav,audio/*;q=0.9,application/ogg;q=0.7,video/*;q=0.6,*/*;q=0.5
+Cache-Control: no-cache`},
+	"audio_headers": {`Accept: audio/webm,audio/ogg,audio/wav,audio/*;q=0.9,application/ogg;q=0.7,video/*;q=0.6,*/*;q=0.5
 Accept-Language: ru-RU,ru;q=0.9
 Range: bytes=0-
 Sec-Fetch-Storage-Access: none
@@ -84,8 +136,8 @@ Sec-GPC: 1
 Accept-Encoding: identity
 Priority: u=4
 Pragma: no-cache
-Cache-Control: no-cache`
-)
+Cache-Control: no-cache`},
+}
 
 var DefaultConfig = &Config{
 	Token:    "",
@@ -111,18 +163,31 @@ var DefaultConfig = &Config{
 	MediaDownloadMaxRetries: DefaultMediaDownloadMaxRetries,
 	MediaDownloadRetryDelay: DefaultMediaDownloadRetryDelay,
 	PingTimeout:             DefaultPingTimeout,
+	AuthRetryInterval:       DefaultAuthRetryInterval,
+	ClientEmulation:         DefaultClientEmulation,
+	ReadMessages:            DefaultReadMessages,
+	ReadMessagesDelay:       DefaultReadMessagesDelay,
 	VideoHeaders:            DefaultVideoHeaders,
 	AudioHeaders:            DefaultAudioHeaders,
-	UserAgent: &UserAgentConfig{
-		UserAgent:    DefaultUserAgent,
-		Locale:       DefaultLocale,
-		DeviceLocale: DefaultDeviceLocale,
-		OSVersion:    DefaultOSVersion,
-		DeviceName:   DefaultDeviceName,
-		AppVersion:   DefaultUAAppVersion,
-		Screen:       DefaultScreen,
-		Timezone:     DefaultUATimezone,
-	},
+	PhotoHeaders:            DefaultPhotoHeaders,
+	FileHeaders:             DefaultFileHeaders,
+	UserAgent:               defaultUserAgentConfig(),
+}
+
+func defaultUserAgentConfig() *UserAgentConfig {
+	return &UserAgentConfig{
+		UserAgent:       DefaultUserAgent,
+		SecChUA:         DefaultSecChUA,
+		SecChUAPlatform: DefaultSecChUAPlatform,
+		AcceptLanguage:  DefaultAcceptLanguage,
+		Locale:          DefaultLocale,
+		DeviceLocale:    DefaultDeviceLocale,
+		OSVersion:       DefaultOSVersion,
+		DeviceName:      DefaultDeviceName,
+		AppVersion:      DefaultUAAppVersion,
+		Screen:          DefaultScreen,
+		Timezone:        DefaultUATimezone,
+	}
 }
 
 func LoadConfig(configPath string) (*Config, error) {
@@ -152,10 +217,10 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("error checking config file: %w", err)
 	}
 
-	envPath := cfg.EnvPath
-	if envPath == "" {
-		envPath = DefaultEnvPath
+	if cfg.EnvPath == "" {
+		cfg.EnvPath = DefaultEnvPath
 	}
+	envPath := cfg.EnvPath
 	if _, err := os.Stat(envPath); err != nil {
 		if os.IsNotExist(err) {
 			if err := os.MkdirAll(filepath.Dir(envPath), 0755); err != nil {
@@ -214,12 +279,126 @@ TG_DEBUG_USER_ID=your_telegram_user_id_for_debug_messages
 	if cfg.TelegramPhotoLimitMB <= 0 {
 		cfg.TelegramPhotoLimitMB = DefaultTelegramPhotoLimitMB
 	}
+	if cfg.PingTimeout <= 0 {
+		cfg.PingTimeout = DefaultPingTimeout
+	}
+	if cfg.AuthRetryInterval <= 0 {
+		cfg.AuthRetryInterval = DefaultAuthRetryInterval
+	}
+	if cfg.ReadMessagesDelay < 0 {
+		cfg.ReadMessagesDelay = 0
+	}
+
+	applyUserAgentDefaults(cfg)
+
+	formatter, err := NewFormatter(cfg.MessageFormat, cfg.GetTimezone())
+	if err != nil {
+		return nil, fmt.Errorf("config validation failed: %w", err)
+	}
+	cfg.Formatter = formatter
 
 	if err := ensureDirs(cfg); err != nil {
 		return nil, fmt.Errorf("failed to create directories: %w", err)
 	}
 
 	return cfg, nil
+}
+
+func isLegacyDefault(key, value string) bool {
+	normalized := normalizeMultiline(value)
+	for _, legacy := range legacyDefaults[key] {
+		if normalizeMultiline(legacy) == normalized {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeMultiline(value string) string {
+	lines := strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
+	result := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			result = append(result, line)
+		}
+	}
+	return strings.Join(result, "\n")
+}
+
+func upgradeValue(key string, value *string, fallback string) {
+	if strings.TrimSpace(*value) == "" {
+		*value = fallback
+		return
+	}
+	if isLegacyDefault(key, *value) {
+		fmt.Printf("Outdated default value of %s in config was replaced with the current default\n", key)
+		*value = fallback
+	}
+}
+
+func applyUserAgentDefaults(cfg *Config) {
+	if cfg.UserAgent == nil {
+		cfg.UserAgent = defaultUserAgentConfig()
+	}
+	ua := cfg.UserAgent
+	defaults := defaultUserAgentConfig()
+
+	upgradeValue("user_agent", &ua.UserAgent, defaults.UserAgent)
+	upgradeValue("app_version", &ua.AppVersion, defaults.AppVersion)
+	upgradeValue("device_name", &ua.DeviceName, deviceNameFromUserAgent(ua.UserAgent))
+	upgradeValue("screen", &ua.Screen, defaults.Screen)
+	upgradeValue("os_version", &ua.OSVersion, defaults.OSVersion)
+	upgradeValue("locale", &ua.Locale, defaults.Locale)
+	upgradeValue("device_locale", &ua.DeviceLocale, defaults.DeviceLocale)
+	upgradeValue("timezone", &ua.Timezone, defaults.Timezone)
+	upgradeValue("accept_language", &ua.AcceptLanguage, defaults.AcceptLanguage)
+	if ua.UserAgent == DefaultUserAgent {
+		upgradeValue("sec_ch_ua", &ua.SecChUA, defaults.SecChUA)
+		upgradeValue("sec_ch_ua_platform", &ua.SecChUAPlatform, defaults.SecChUAPlatform)
+	}
+
+	upgradeValue("video_headers", &cfg.VideoHeaders, DefaultVideoHeaders)
+	upgradeValue("audio_headers", &cfg.AudioHeaders, DefaultAudioHeaders)
+	upgradeValue("photo_headers", &cfg.PhotoHeaders, DefaultPhotoHeaders)
+	upgradeValue("file_headers", &cfg.FileHeaders, DefaultFileHeaders)
+}
+
+func deviceNameFromUserAgent(userAgent string) string {
+	browsers := []struct{ name, marker string }{
+		{"Opera", "OPR/"},
+		{"Yandex Browser", "YaBrowser/"},
+		{"Microsoft Edge", "Edg/"},
+		{"Firefox", "Firefox/"},
+		{"Google Chrome", "Chrome/"},
+	}
+	for _, browser := range browsers {
+		if i := strings.Index(userAgent, browser.marker); i != -1 {
+			version := userAgent[i+len(browser.marker):]
+			if end := strings.IndexFunc(version, func(r rune) bool { return (r < '0' || r > '9') && r != '.' }); end != -1 {
+				version = version[:end]
+			}
+			if version != "" {
+				return browser.name + " " + version
+			}
+		}
+	}
+	return DefaultDeviceName
+}
+
+func (c *Config) ReloadCredentials() error {
+	values, err := godotenv.Read(c.EnvPath)
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", c.EnvPath, err)
+	}
+	if token := strings.TrimSpace(values["MAX_TOKEN"]); token != "" && token != c.Token {
+		c.Token = token
+		Logf("MAX_TOKEN was updated from %s", c.EnvPath)
+	}
+	if deviceID := strings.TrimSpace(values["MAX_DEVICE_ID"]); deviceID != "" && deviceID != c.DeviceID {
+		c.DeviceID = deviceID
+		Logf("MAX_DEVICE_ID was updated from %s", c.EnvPath)
+	}
+	return nil
 }
 
 func validateConfig(cfg *Config) error {
@@ -268,6 +447,20 @@ func ensureDirs(cfg *Config) error {
 	}
 
 	return nil
+}
+
+func yamlBlock(text, indent string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if line != "" {
+			lines[i] = indent + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func yamlQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 }
 
 func CreateDefaultConfig(path string) error {
@@ -345,11 +538,77 @@ media_download_retry_delay: %s
 # RU: таймаут для ping WebSocket
 ping_timeout: %s
 
+# EN: how often to retry authorization after the MAX session has expired, MAX_TOKEN is re-read from the .env file before every attempt
+# RU: как часто повторять авторизацию после истечения сессии MAX, перед каждой попыткой MAX_TOKEN заново читается из файла .env
+auth_retry_interval: %s
+
+# EN: full simulation of the MAX web client: after connecting, the bot sends the same service requests as the browser (folders, stickers, stories, presence and so on)
+# it makes the bot even harder to distinguish from a real browser, but increases traffic
+# RU: полная симуляция веб-клиента MAX: после подключения бот отправляет те же служебные запросы, что и браузер (папки, стикеры, истории, статусы и т.д.)
+# делает бота ещё менее отличимым от настоящего браузера, но увеличивает трафик
+client_emulation: %t
+
+# EN: mark forwarded messages as read in MAX, as if you have read them in the browser
+# read_messages_delay: delay before marking a message as read (a random part of up to a half of it is added)
+# RU: отмечать пересланные сообщения прочитанными в MAX, как будто вы прочитали их в браузере
+# read_messages_delay: задержка перед отметкой о прочтении (к ней добавляется случайная часть до половины её значения)
+read_messages: %t
+read_messages_delay: %s
+
 # EN: Telegram group with topics enabled, where a new topic is created automatically for every MAX chat without a route (0 = disabled)
 # the bot must be an administrator of the group with the "Manage topics" right, created routes are saved to the chats section below
 # RU: группа Telegram с включёнными темами, в которой для каждого чата MAX без маршрута автоматически создаётся новый топик (0 = отключено)
 # бот должен быть администратором группы с правом «Управление темами», созданные маршруты сохраняются в раздел chats ниже
 auto_topics_chat_id: %d
+
+# EN: format of messages sent to Telegram (Go text/template syntax, HTML markup of Telegram is supported)
+# the full list of variables and examples is in the documentation
+# RU: формат сообщений, отправляемых в Telegram (синтаксис Go text/template, поддерживается HTML-разметка Telegram)
+# полный список переменных и примеры есть в документации
+message_format:
+  # EN: format of date and time (Go layout: 02 - day, 01 - month, 2006 - year, 15 - hours, 04 - minutes, 05 - seconds)
+  # RU: формат даты и времени (шаблон Go: 02 - день, 01 - месяц, 2006 - год, 15 - часы, 04 - минуты, 05 - секунды)
+  time_format: "%s"
+
+  # EN: separators of lists of users in events
+  # RU: разделители списков пользователей в событиях
+  list_separator: %s
+  list_last_separator: %s
+
+  # EN: regular message
+  # RU: обычное сообщение
+  message: |-
+%s
+
+  # EN: system event (joining, adding and removing participants, creating a chat)
+  # RU: системное событие (вступление, добавление и удаление участников, создание чата)
+  event: |-
+%s
+
+  # EN: texts of system events
+  # RU: тексты системных событий
+  events:
+    join: %s
+    add: %s
+    remove: %s
+    leave: %s
+    create: %s
+
+  # EN: note about a file that exceeds the Telegram size limit
+  # RU: пометка о файле, превышающем ограничение Telegram по размеру
+  file_too_large: %s
+
+  # EN: title of automatically created topics
+  # RU: название автоматически создаваемых топиков
+  topic_title: %s
+
+  # EN: debug messages sent to TG_DEBUG_USER_ID
+  # RU: debug-сообщения, отправляемые TG_DEBUG_USER_ID
+  debug:
+    disconnected: %s
+    reconnected: %s
+    session_expired: %s
+    session_restored: %s
 
 # EN: chat routing configuration
 # RU: конфигурация маршрутизации чатов
@@ -394,8 +653,16 @@ proxy:
     username: "proxyuser"
     password: "proxypass"
 
+# EN: browser that the bot introduces itself as, User-Agent, sec-ch-ua and Accept-Language are also added to all media requests
+# auto_update: at startup the bot gets the current versions of MAX and Yandex Browser and uses them instead of the values below
+# RU: браузер, которым представляется бот, User-Agent, sec-ch-ua и Accept-Language также добавляются ко всем запросам медиа
+# auto_update: при запуске бот получает актуальные версии MAX и Яндекс Браузера и использует их вместо значений ниже
 user_agent:
+  auto_update: true
   user_agent: "%s"
+  sec_ch_ua: %s
+  sec_ch_ua_platform: %s
+  accept_language: "%s"
   locale: "%s"
   device_locale: "%s"
   os_version: "%s"
@@ -404,39 +671,19 @@ user_agent:
   screen: "%s"
   timezone: "%s"
 
+# EN: additional headers of media requests
+# RU: дополнительные заголовки запросов медиа
 video_headers: |
-  Accept: video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5
-  Accept-Language: ru-RU,ru;q=0.5
-  Range: bytes=0-
-  Connection: keep-alive
-  Referer: https://web.max.ru/
-  Cookie: tstc=p
-  Sec-Fetch-Dest: video
-  Sec-Fetch-Mode: no-cors
-  Sec-Fetch-Site: cross-site
-  DNT: 1
-  Sec-GPC: 1
-  Accept-Encoding: identity
-  Priority: u=4
-  Pragma: no-cache
-  Cache-Control: no-cache
+%s
 
 audio_headers: |
-  Accept: audio/webm,audio/ogg,audio/wav,audio/*;q=0.9,application/ogg;q=0.7,video/*;q=0.6,*/*;q=0.5
-  Accept-Language: ru-RU,ru;q=0.9
-  Range: bytes=0-
-  Sec-Fetch-Storage-Access: none
-  Connection: keep-alive
-  Referer: https://web.max.ru/
-  Sec-Fetch-Dest: audio
-  Sec-Fetch-Mode: no-cors
-  Sec-Fetch-Site: cross-site
-  DNT: 1
-  Sec-GPC: 1
-  Accept-Encoding: identity
-  Priority: u=4
-  Pragma: no-cache
-  Cache-Control: no-cache
+%s
+
+photo_headers: |
+%s
+
+file_headers: |
+%s
 `,
 		AppName, AppVersion,
 		DefaultEnvPath, DefaultDBPath, DefaultLogPath, DefaultDownloadPath,
@@ -450,8 +697,31 @@ audio_headers: |
 		DefaultMaxRetries, DefaultBaseRetryDelay,
 		DefaultMediaDownloadMaxRetries, DefaultMediaDownloadRetryDelay,
 		DefaultPingTimeout,
+		DefaultAuthRetryInterval,
+		DefaultClientEmulation,
+		DefaultReadMessages,
+		DefaultReadMessagesDelay,
 		DefaultAutoTopicsChatID,
+		DefaultTimeFormat,
+		yamlQuote(DefaultListSeparator),
+		yamlQuote(DefaultListLastSeparator),
+		yamlBlock(DefaultMessageTemplate, "    "),
+		yamlBlock(DefaultEventTemplate, "    "),
+		yamlQuote(DefaultEventJoinTemplate),
+		yamlQuote(DefaultEventAddTemplate),
+		yamlQuote(DefaultEventRemoveTemplate),
+		yamlQuote(DefaultEventLeaveTemplate),
+		yamlQuote(DefaultEventCreateTemplate),
+		yamlQuote(DefaultFileTooLargeTemplate),
+		yamlQuote(DefaultTopicTitleTemplate),
+		yamlQuote(DefaultDebugDisconnectedTemplate),
+		yamlQuote(DefaultDebugReconnectedTemplate),
+		yamlQuote(DefaultDebugSessionExpiredTemplate),
+		yamlQuote(DefaultDebugSessionRestoredTemplate),
 		DefaultUserAgent,
+		yamlQuote(DefaultSecChUA),
+		yamlQuote(DefaultSecChUAPlatform),
+		DefaultAcceptLanguage,
 		DefaultLocale,
 		DefaultDeviceLocale,
 		DefaultOSVersion,
@@ -459,6 +729,10 @@ audio_headers: |
 		DefaultUAAppVersion,
 		DefaultScreen,
 		DefaultUATimezone,
+		yamlBlock(DefaultVideoHeaders, "  "),
+		yamlBlock(DefaultAudioHeaders, "  "),
+		yamlBlock(DefaultPhotoHeaders, "  "),
+		yamlBlock(DefaultFileHeaders, "  "),
 	)
 
 	return os.WriteFile(path, []byte(yamlContent), 0644)

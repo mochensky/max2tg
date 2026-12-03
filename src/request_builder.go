@@ -1,121 +1,209 @@
 package src
 
+import (
+	"sync"
+	"time"
+)
+
 type RequestBuilder struct {
-	config  *Config
-	version int
-	seq     int
+	config    *Config
+	seq       int
+	sessionID int64
+	mu        sync.Mutex
 }
 
 func NewRequestBuilder(config *Config) *RequestBuilder {
 	return &RequestBuilder{
-		config:  config,
-		version: 11,
-		seq:     0,
+		config:    config,
+		seq:       0,
+		sessionID: time.Now().UnixMilli(),
 	}
 }
 
-func (rb *RequestBuilder) buildBaseRequest(opcode Opcode, payload map[string]interface{}) WebSocketPayload {
-	request := WebSocketPayload{
-		"ver":     rb.version,
+func (rb *RequestBuilder) buildBaseRequest(opcode Opcode, payload interface{}) WebSocketPayload {
+	rb.mu.Lock()
+	seq := rb.seq
+	rb.seq++
+	rb.mu.Unlock()
+
+	return WebSocketPayload{
 		"cmd":     0,
-		"seq":     rb.seq,
+		"seq":     seq,
 		"opcode":  int(opcode),
 		"payload": payload,
 	}
-	rb.incrementSeq()
-	return request
 }
 
-func (rb *RequestBuilder) incrementSeq() {
-	rb.seq++
+func (rb *RequestBuilder) Acknowledge(seq int, opcode Opcode, payload interface{}) WebSocketPayload {
+	return WebSocketPayload{
+		"cmd":     1,
+		"seq":     seq,
+		"opcode":  int(opcode),
+		"payload": payload,
+	}
 }
 
 func (rb *RequestBuilder) Init() WebSocketPayload {
 	ua := rb.config.UserAgent
-	payload := map[string]interface{}{
-		"userAgent": map[string]interface{}{
-			"deviceType":      "WEB",
-			"locale":          ua.Locale,
-			"deviceLocale":    ua.DeviceLocale,
-			"osVersion":       ua.OSVersion,
-			"deviceName":      ua.DeviceName,
-			"headerUserAgent": ua.UserAgent,
-			"appVersion":      ua.AppVersion,
-			"screen":          ua.Screen,
-			"timezone":        ua.Timezone,
-		},
-		"deviceId": rb.config.DeviceID,
+	payload := orderedMap{
+		{"userAgent", orderedMap{
+			{"deviceType", "WEB"},
+			{"pushDeviceType", "WEBPUSH"},
+			{"locale", ua.Locale},
+			{"deviceLocale", ua.DeviceLocale},
+			{"osVersion", ua.OSVersion},
+			{"deviceName", ua.DeviceName},
+			{"headerUserAgent", ua.UserAgent},
+			{"isPwa", false},
+			{"appVersion", ua.AppVersion},
+			{"screen", ua.Screen},
+			{"timezone", ua.Timezone},
+		}},
+		{"deviceId", rb.config.DeviceID},
+		{"clientSessionId", MaxID(rb.sessionID)},
 	}
 	return rb.buildBaseRequest(INIT, payload)
 }
 
-func (rb *RequestBuilder) Ping() WebSocketPayload {
-	payload := map[string]interface{}{
-		"interactive": true,
+func (rb *RequestBuilder) Ping(interactive bool) WebSocketPayload {
+	payload := orderedMap{
+		{"interactive", interactive},
 	}
 	return rb.buildBaseRequest(PING, payload)
 }
 
 func (rb *RequestBuilder) Authenticate(chatsCount int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"interactive":  true,
-		"token":        rb.config.Token,
-		"chatsCount":   chatsCount,
-		"chatsSync":    0,
-		"contactsSync": 0,
-		"presenceSync": 0,
-		"draftsSync":   0,
+	payload := orderedMap{
+		{"token", rb.config.Token},
+		{"chatsCount", chatsCount},
+		{"interactive", true},
+		{"chatsSync", 0},
+		{"contactsSync", 0},
+		{"presenceSync", 0},
+		{"draftsSync", 0},
 	}
 	return rb.buildBaseRequest(AUTH, payload)
 }
 
+func (rb *RequestBuilder) ReadMessage(chatID, messageID int, mark int64) WebSocketPayload {
+	payload := orderedMap{
+		{"type", "READ_MESSAGE"},
+		{"chatId", MaxID(chatID)},
+		{"messageId", MaxID(messageID)},
+		{"mark", mark},
+	}
+	return rb.buildBaseRequest(CHAT_MARK, payload)
+}
+
 func (rb *RequestBuilder) GetContacts(contactIDs []int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"contactIds": contactIDs,
+	payload := orderedMap{
+		{"contactIds", toMaxIDs(contactIDs)},
 	}
 	return rb.buildBaseRequest(GET_CONTACTS, payload)
 }
 
 func (rb *RequestBuilder) GetChatMessages(chatID int, fromTime int64, forward, backward int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"chatId":      chatID,
-		"from":        fromTime,
-		"forward":     forward,
-		"backward":    backward,
-		"getMessages": true,
+	payload := orderedMap{
+		{"chatId", MaxID(chatID)},
+		{"from", fromTime},
+		{"forward", forward},
+		{"backward", backward},
+		{"getMessages", true},
 	}
 	return rb.buildBaseRequest(GET_MESSAGES, payload)
 }
 
-func (rb *RequestBuilder) GetVideoLink(videoID, chatID, messageID int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"videoId":   videoID,
-		"chatId":    chatID,
-		"messageId": messageID,
+func (rb *RequestBuilder) GetVideoLink(videoID int, token string, chatID, messageID int) WebSocketPayload {
+	payload := orderedMap{
+		{"videoId", MaxID(videoID)},
 	}
+	if token != "" {
+		payload = append(payload, orderedField{"token", token})
+	}
+	payload = append(payload,
+		orderedField{"chatId", MaxID(chatID)},
+		orderedField{"messageId", MaxID(messageID)},
+	)
 	return rb.buildBaseRequest(GET_VIDEO, payload)
 }
 
 func (rb *RequestBuilder) GetFileLink(fileID, chatID, messageID int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"fileId":    fileID,
-		"chatId":    chatID,
-		"messageId": messageID,
+	payload := orderedMap{
+		{"fileId", MaxID(fileID)},
+		{"chatId", MaxID(chatID)},
+		{"messageId", MaxID(messageID)},
 	}
 	return rb.buildBaseRequest(GET_FILE, payload)
 }
 
 func (rb *RequestBuilder) SubscribeToChat(chatID int, subscribe bool) WebSocketPayload {
-	payload := map[string]interface{}{
-		"chatId":    chatID,
-		"subscribe": subscribe,
+	payload := orderedMap{
+		{"chatId", MaxID(chatID)},
+		{"subscribe", subscribe},
 	}
 	return rb.buildBaseRequest(SUBSCRIBE_CHAT, payload)
 }
 
 func (rb *RequestBuilder) GetChats(chatIDs []int) WebSocketPayload {
-	payload := map[string]interface{}{
-		"chatIds": chatIDs,
+	payload := orderedMap{
+		{"chatIds", toMaxIDs(chatIDs)},
 	}
 	return rb.buildBaseRequest(GET_CHATS, payload)
+}
+
+func (rb *RequestBuilder) GetPresence(contactIDs []int) WebSocketPayload {
+	payload := orderedMap{
+		{"contactIds", toMaxIDs(contactIDs)},
+	}
+	return rb.buildBaseRequest(GET_PRESENCE, payload)
+}
+
+func (rb *RequestBuilder) SyncBanners() WebSocketPayload {
+	payload := orderedMap{
+		{"bannersSync", 0},
+	}
+	return rb.buildBaseRequest(SYNC_BANNERS, payload)
+}
+
+func (rb *RequestBuilder) GetStories(count int) WebSocketPayload {
+	payload := orderedMap{
+		{"cursor", "0"},
+		{"count", count},
+	}
+	return rb.buildBaseRequest(GET_STORIES, payload)
+}
+
+func (rb *RequestBuilder) GetStoriesPreviews(ownerIDs []int) WebSocketPayload {
+	owners := make([]orderedMap, len(ownerIDs))
+	for i, id := range ownerIDs {
+		owners[i] = orderedMap{
+			{"type", 0},
+			{"ownerId", MaxID(id)},
+		}
+	}
+	payload := orderedMap{
+		{"owners", owners},
+	}
+	return rb.buildBaseRequest(GET_STORIES_PREVIEWS, payload)
+}
+
+func (rb *RequestBuilder) SyncFolders() WebSocketPayload {
+	payload := orderedMap{
+		{"folderSync", 0},
+	}
+	return rb.buildBaseRequest(SYNC_FOLDERS, payload)
+}
+
+func (rb *RequestBuilder) SyncAssets(assetType string) WebSocketPayload {
+	payload := orderedMap{
+		{"type", assetType},
+		{"sync", 0},
+	}
+	return rb.buildBaseRequest(SYNC_ASSETS, payload)
+}
+
+func (rb *RequestBuilder) Seq() int {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	return rb.seq
 }

@@ -134,14 +134,18 @@ type ProxyConfig struct {
 }
 
 type UserAgentConfig struct {
-	UserAgent    string `yaml:"user_agent"`
-	Locale       string `yaml:"locale"`
-	DeviceLocale string `yaml:"device_locale"`
-	OSVersion    string `yaml:"os_version"`
-	DeviceName   string `yaml:"device_name"`
-	AppVersion   string `yaml:"app_version"`
-	Screen       string `yaml:"screen"`
-	Timezone     string `yaml:"timezone"`
+	AutoUpdate      *bool  `yaml:"auto_update"`
+	UserAgent       string `yaml:"user_agent"`
+	SecChUA         string `yaml:"sec_ch_ua"`
+	SecChUAPlatform string `yaml:"sec_ch_ua_platform"`
+	AcceptLanguage  string `yaml:"accept_language"`
+	Locale          string `yaml:"locale"`
+	DeviceLocale    string `yaml:"device_locale"`
+	OSVersion       string `yaml:"os_version"`
+	DeviceName      string `yaml:"device_name"`
+	AppVersion      string `yaml:"app_version"`
+	Screen          string `yaml:"screen"`
+	Timezone        string `yaml:"timezone"`
 }
 
 type ChatRoute struct {
@@ -187,12 +191,21 @@ type Config struct {
 	MediaDownloadMaxRetries int           `yaml:"media_download_max_retries"`
 	MediaDownloadRetryDelay time.Duration `yaml:"media_download_retry_delay"`
 
-	PingTimeout time.Duration `yaml:"ping_timeout"`
+	PingTimeout       time.Duration `yaml:"ping_timeout"`
+	AuthRetryInterval time.Duration `yaml:"auth_retry_interval"`
+	ClientEmulation   bool          `yaml:"client_emulation"`
+	ReadMessages      bool          `yaml:"read_messages"`
+	ReadMessagesDelay time.Duration `yaml:"read_messages_delay"`
+
+	MessageFormat *MessageFormatConfig `yaml:"message_format"`
+	Formatter     *Formatter           `yaml:"-"`
 
 	Proxies      []ProxyConfig    `yaml:"proxy"`
 	UserAgent    *UserAgentConfig `yaml:"user_agent"`
 	VideoHeaders string           `yaml:"video_headers"`
 	AudioHeaders string           `yaml:"audio_headers"`
+	PhotoHeaders string           `yaml:"photo_headers"`
+	FileHeaders  string           `yaml:"file_headers"`
 }
 
 func (c *Config) GetTelegramFileSizeLimit() int64 {

@@ -2,8 +2,12 @@ package src
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -16,6 +20,7 @@ const (
 	pingInterval              = 30 * time.Second
 	websocketHandshakeTimeout = 10 * time.Second
 	websocketWriteTimeout     = 10 * time.Second
+	authChatsCount            = 40
 )
 
 type ClientHandler interface {
@@ -24,6 +29,8 @@ type ClientHandler interface {
 	GetDisconnectedHandlers() []func(string)
 	GetBeforeReconnectHandlers() []func(string)
 	GetAfterReconnectHandlers() []func()
+	ReportAuthenticationFailure(error)
+	ReportAuthenticationSuccess()
 	SetMe(Me)
 	SetChats([]Chat)
 	SetConnectionTime(time.Time)
@@ -33,12 +40,13 @@ type Connection struct {
 	config              *Config
 	client              ClientHandler
 	conn                *websocket.Conn
-	connected           bool
+	connected           atomic.Bool
 	requestBuilder      *RequestBuilder
 	messageQueue        chan WebSocketPayload
 	responseFutures     map[int]chan WebSocketPayload
 	pingTicker          *time.Ticker
 	lastPongTime        time.Time
+	lastInSeq           int
 	reconnectAttempts   int
 	currentDelay        time.Duration
 	maxBackoffDelay     time.Duration
@@ -47,6 +55,7 @@ type Connection struct {
 	reconnectLock       sync.Mutex
 	stopCh              chan struct{}
 	stopOnce            sync.Once
+	writeMu             sync.Mutex
 
 	mu sync.RWMutex
 }
@@ -55,7 +64,6 @@ func NewConnection(config *Config, client ClientHandler) *Connection {
 	return &Connection{
 		config:          config,
 		client:          client,
-		connected:       false,
 		requestBuilder:  NewRequestBuilder(config),
 		messageQueue:    make(chan WebSocketPayload, 1000),
 		responseFutures: make(map[int]chan WebSocketPayload),
@@ -70,8 +78,22 @@ func (c *Connection) closeStopCh() {
 	})
 }
 
+func (c *Connection) handshakeHeaders() http.Header {
+	ua := c.config.UserAgent
+	headers := http.Header{}
+	headers.Set("Origin", "https://web.max.ru")
+	headers.Set("Cache-Control", "no-cache")
+	if ua.AcceptLanguage != "" {
+		headers.Set("Accept-Language", ua.AcceptLanguage)
+	}
+	headers.Set("Pragma", "no-cache")
+	headers.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	headers.Set("User-Agent", ua.UserAgent)
+	return headers
+}
+
 func (c *Connection) Connect() error {
-	if c.connected {
+	if c.connected.Load() {
 		return nil
 	}
 
@@ -79,22 +101,9 @@ func (c *Connection) Connect() error {
 		return ErrInvalidUserAgent
 	}
 
-	headers := map[string][]string{
-		"User-Agent":            {c.config.UserAgent.UserAgent},
-		"Accept":                {"*/*"},
-		"Accept-Language":       {c.config.UserAgent.DeviceLocale + ";q=0.5"},
-		"Accept-Encoding":       {"gzip, deflate, br, zstd"},
-		"Sec-WebSocket-Version": {"13"},
-		"Origin":                {"https://web.max.ru"},
-		"Sec-Fetch-Dest":        {"empty"},
-		"Sec-Fetch-Mode":        {"websocket"},
-		"Sec-Fetch-Site":        {"cross-site"},
-		"Pragma":                {"no-cache"},
-		"Cache-Control":         {"no-cache"},
-	}
-
 	dialer := websocket.Dialer{
-		HandshakeTimeout: websocketHandshakeTimeout,
+		HandshakeTimeout:  websocketHandshakeTimeout,
+		EnableCompression: true,
 	}
 
 	maxProxy := GetMaxProxy(c.config)
@@ -107,27 +116,24 @@ func (c *Connection) Connect() error {
 		dialer.NetDial = socks5Dialer.Dial
 	}
 
-	conn, _, err := dialer.Dial(WEBSOCKET_URL, headers)
+	conn, _, err := dialer.Dial(WEBSOCKET_URL, c.handshakeHeaders())
 	if err != nil {
 		return NewConnectionError("failed to connect: " + err.Error())
 	}
 
 	c.conn = conn
-	c.connected = true
-	c.reconnectAttempts = 0
-	c.currentDelay = defaultReconnectDelay
+	c.connected.Store(true)
+	c.lastInSeq = 0
 
 	c.requestBuilder = NewRequestBuilder(c.config)
 
 	c.stopCh = make(chan struct{})
 	c.stopOnce = sync.Once{}
 
-	go c.receiveMessages(c.stopCh)
+	go c.receiveMessages(conn, c.stopCh)
 
 	if err := c.sendInit(); err != nil {
-		c.closeStopCh()
-		conn.Close()
-		c.connected = false
+		c.disconnect()
 		return err
 	}
 
@@ -138,67 +144,47 @@ func (c *Connection) Connect() error {
 }
 
 func (c *Connection) sendInit() error {
-	initData := c.requestBuilder.Init()
-	if err := c.send(initData); err != nil {
-		return err
-	}
-
-	response, err := c.receiveWithTimeout(10 * time.Second)
+	response, err := c.sendAndReceive(c.requestBuilder.Init(), 10*time.Second)
 	if err != nil {
 		return err
 	}
 
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
-	if opcode != int(INIT) || cmd != 1 {
+	if opcode, _ := parseInt(response["opcode"]); opcode != int(INIT) {
 		return NewInvalidResponseError("invalid initialization response")
 	}
 
 	return nil
 }
 
-func (c *Connection) receiveWithTimeout(timeout time.Duration) (WebSocketPayload, error) {
-	select {
-	case payload, ok := <-c.messageQueue:
-		if !ok {
-			return nil, NewConnectionError("message queue closed")
-		}
-		return payload, nil
-	case <-c.stopCh:
-		return nil, NewConnectionError("receiver stopped")
-	case <-time.After(timeout):
-		return nil, NewTimeoutError("receive timeout")
-	}
-}
-
 func (c *Connection) Authenticate(chatsCount int) (WebSocketPayload, error) {
-	if !c.connected {
+	if !c.connected.Load() {
 		return nil, NewConnectionError("WebSocket not connected")
 	}
 
-	authData := c.requestBuilder.Authenticate(chatsCount)
-	response, err := c.sendAndReceive(authData, 10*time.Second)
+	response, err := c.sendAndReceive(c.requestBuilder.Authenticate(chatsCount), 10*time.Second)
 	if err != nil {
+		var serverErr *ServerError
+		if errors.As(err, &serverErr) && sessionErrorCodes[serverErr.Code] {
+			message := serverErr.LocalizedMessage
+			if message == "" {
+				message = serverErr.Message
+			}
+			return nil, NewInvalidTokenError(serverErr.Code, message)
+		}
 		return nil, err
 	}
 
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
-	if opcode != int(AUTH) || cmd != 1 {
+	if opcode, _ := parseInt(response["opcode"]); opcode != int(AUTH) {
 		return nil, NewInvalidResponseError("authentication failed: invalid response")
 	}
 
 	payload, ok := response["payload"].(map[string]interface{})
 	if !ok {
-		return nil, NewInvalidTokenError("authentication failed: invalid response payload")
+		return nil, NewInvalidTokenError("", "invalid response payload")
 	}
 
 	if _, hasProfile := payload["profile"]; !hasProfile {
-		return nil, NewInvalidTokenError("authentication failed: no profile data")
+		return nil, NewInvalidTokenError("", "no profile data")
 	}
 
 	return response, nil
@@ -224,7 +210,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				if !c.connected {
+				if !c.connected.Load() {
 					return
 				}
 
@@ -234,7 +220,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 
 				if time.Since(lastPong) > c.config.PingTimeout {
 					Logf("Ping timeout: server did not respond for %v, initiating reconnect", time.Since(lastPong).Round(time.Second))
-					c.connected = false
+					c.connected.Store(false)
 					if c.conn != nil {
 						c.conn.Close()
 					}
@@ -242,8 +228,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 					return
 				}
 
-				pingData := c.requestBuilder.Ping()
-				if err := c.send(pingData); err != nil {
+				if err := c.send(c.requestBuilder.Ping(true)); err != nil {
 					Logf("Ping failed: %v", err)
 					return
 				}
@@ -252,40 +237,44 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 	}()
 }
 
-func (c *Connection) receiveMessages(stopCh <-chan struct{}) {
+func (c *Connection) receiveMessages(conn *websocket.Conn, stopCh <-chan struct{}) {
 	defer c.closeStopCh()
 	defer func() {
 		if r := recover(); r != nil {
 			Logf("PANIC in receiveMessages: %v", r)
-			if c.connected {
-				c.connected = false
+			if c.connected.Swap(false) {
 				go c.HandleReconnect(fmt.Sprintf("panic in receiveMessages: %v", r))
 			}
 		}
 	}()
 
 	for {
-		_, message, err := c.conn.ReadMessage()
+		messageType, message, err := conn.ReadMessage()
 		if err != nil {
-			if c.connected {
+			if c.connected.Swap(false) {
 				Logf("WebSocket read error: %v", err)
-				c.connected = false
 				go c.HandleReconnect("WebSocket connection closed")
 			}
 			return
 		}
 
-		Logf("↓ %s", string(message))
+		if messageType != websocket.BinaryMessage {
+			Logf("Ignoring non-binary WebSocket message (type %d)", messageType)
+			continue
+		}
 
-		var payload WebSocketPayload
-		if err := json.Unmarshal(message, &payload); err != nil {
+		payload, err := decodeFrame(message)
+		if err != nil {
 			Logf("Failed to parse message: %v", err)
 			continue
 		}
 
+		logged := formatPayloadForLog(payload)
+		Logf("↓ %s", logged)
+
 		if c.client != nil {
 			for _, handler := range c.client.GetFromWebSocketHandlers() {
-				handler(string(message))
+				handler(logged)
 			}
 		}
 
@@ -293,7 +282,18 @@ func (c *Connection) receiveMessages(stopCh <-chan struct{}) {
 		c.lastPongTime = time.Now()
 		c.mu.Unlock()
 
-		if seq, ok := parseInt(payload["seq"]); ok && c.isResponse(payload) {
+		cmd, _ := parseInt(payload["cmd"])
+		seq, _ := parseInt(payload["seq"])
+
+		if cmd == CmdRequest {
+			if seq <= c.lastInSeq {
+				continue
+			}
+			c.lastInSeq = seq
+			c.acknowledge(payload, seq)
+		}
+
+		if cmd == CmdResponse || cmd == CmdError {
 			c.mu.Lock()
 			if future, exists := c.responseFutures[seq]; exists {
 				select {
@@ -303,6 +303,7 @@ func (c *Connection) receiveMessages(stopCh <-chan struct{}) {
 				delete(c.responseFutures, seq)
 			}
 			c.mu.Unlock()
+			continue
 		}
 
 		select {
@@ -315,49 +316,122 @@ func (c *Connection) receiveMessages(stopCh <-chan struct{}) {
 	}
 }
 
-func (c *Connection) isResponse(payload WebSocketPayload) bool {
-	cmd, ok := parseInt(payload["cmd"])
-	return ok && cmd == 1
+func (c *Connection) acknowledge(payload WebSocketPayload, seq int) {
+	opcode, _ := parseInt(payload["opcode"])
+	var ack WebSocketPayload
+
+	switch Opcode(opcode) {
+	case PING:
+		ack = c.requestBuilder.Acknowledge(seq, PING, nil)
+	case ON_MESSAGE:
+		data, _ := payload["payload"].(map[string]interface{})
+		message, _ := data["message"].(map[string]interface{})
+		if data == nil || message == nil {
+			return
+		}
+		ack = c.requestBuilder.Acknowledge(seq, ON_MESSAGE, orderedMap{
+			{"chatId", MaxID(ParseID(data["chatId"]))},
+			{"messageId", MaxID(ParseID(message["id"]))},
+		})
+	default:
+		return
+	}
+
+	if err := c.send(ack); err != nil {
+		Logf("Failed to acknowledge opcode %d: %v", opcode, err)
+	}
 }
 
 func (c *Connection) send(payload WebSocketPayload) error {
-	if !c.connected {
+	if !c.connected.Load() {
 		return NewConnectionError("WebSocket not connected")
 	}
 
-	data, err := json.Marshal(payload)
+	cmd, _ := parseInt(payload["cmd"])
+	seq, _ := parseInt(payload["seq"])
+	opcode, _ := parseInt(payload["opcode"])
+
+	data, err := encodeFrame(cmd, seq, opcode, payload["payload"])
 	if err != nil {
 		return err
 	}
 
-	Logf("↑ %s", string(data))
+	logged := formatPayloadForLog(payload)
+	Logf("↑ %s", logged)
 
 	if c.client != nil {
 		for _, handler := range c.client.GetToWebSocketHandlers() {
-			handler(string(data))
+			handler(logged)
 		}
 	}
 
+	c.writeMu.Lock()
 	c.conn.SetWriteDeadline(time.Now().Add(websocketWriteTimeout))
-	if err := c.conn.WriteMessage(websocket.TextMessage, data); err != nil {
+	err = c.conn.WriteMessage(websocket.BinaryMessage, data)
+	c.writeMu.Unlock()
+	if err != nil {
 		return NewConnectionError("failed to send: " + err.Error())
+	}
+
+	if cmd == CmdRequest && seq >= maxSeq {
+		Logf("Request sequence limit reached, reopening the connection")
+		c.conn.Close()
 	}
 
 	return nil
 }
 
+func formatPayloadForLog(payload WebSocketPayload) string {
+	data, err := json.Marshal(redactValue(map[string]interface{}(payload), ""))
+	if err != nil {
+		return fmt.Sprintf("<unavailable: %v>", err)
+	}
+	return string(data)
+}
+
+func redactValue(value interface{}, key string) interface{} {
+	if strings.EqualFold(key, "token") {
+		return "<hidden>"
+	}
+	switch v := value.(type) {
+	case map[string]interface{}:
+		result := make(map[string]interface{}, len(v))
+		for k, item := range v {
+			result[k] = redactValue(item, k)
+		}
+		return result
+	case orderedMap:
+		result := make(orderedMap, len(v))
+		for i, field := range v {
+			result[i] = orderedField{field.Key, redactValue(field.Value, field.Key)}
+		}
+		return result
+	case []interface{}:
+		result := make([]interface{}, len(v))
+		for i, item := range v {
+			result[i] = redactValue(item, key)
+		}
+		return result
+	case []orderedMap:
+		result := make([]interface{}, len(v))
+		for i, item := range v {
+			result[i] = redactValue(item, key)
+		}
+		return result
+	case []byte:
+		return fmt.Sprintf("<%d bytes>", len(v))
+	}
+	return value
+}
+
 func (c *Connection) sendAndReceive(payload WebSocketPayload, timeout time.Duration) (WebSocketPayload, error) {
-	if !c.connected {
+	if !c.connected.Load() {
 		return nil, NewConnectionError("WebSocket not connected")
 	}
 
-	seqRaw, ok := payload["seq"]
+	seq, ok := parseInt(payload["seq"])
 	if !ok {
 		return nil, NewConnectionError("payload missing seq field")
-	}
-	seq, ok := seqRaw.(int)
-	if !ok {
-		return nil, NewConnectionError(fmt.Sprintf("payload seq has unexpected type %T", seqRaw))
 	}
 	responseChan := make(chan WebSocketPayload, 1)
 
@@ -372,13 +446,19 @@ func (c *Connection) sendAndReceive(payload WebSocketPayload, timeout time.Durat
 		return nil, err
 	}
 
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
 	select {
 	case response, ok := <-responseChan:
 		if !ok {
 			return nil, NewConnectionError("connection lost while waiting for response")
 		}
+		if cmd, _ := parseInt(response["cmd"]); cmd == CmdError {
+			return nil, newServerError(response["payload"])
+		}
 		return response, nil
-	case <-time.After(timeout):
+	case <-timer.C:
 		c.mu.Lock()
 		delete(c.responseFutures, seq)
 		c.mu.Unlock()
@@ -403,7 +483,7 @@ func (c *Connection) HandleReconnect(reason string) {
 
 	if c.manualStop {
 		c.manualStop = false
-		c.connected = false
+		c.connected.Store(false)
 		c.reconnectLock.Unlock()
 		return
 	}
@@ -451,7 +531,7 @@ func (c *Connection) HandleReconnect(reason string) {
 	if c.conn != nil {
 		c.conn.Close()
 	}
-	c.connected = false
+	c.connected.Store(false)
 
 	for {
 		if err := c.Connect(); err != nil {
@@ -462,17 +542,20 @@ func (c *Connection) HandleReconnect(reason string) {
 		}
 
 		if c.client != nil {
-			response, err := c.Authenticate(40)
+			response, err := c.Authenticate(authChatsCount)
 			if err != nil {
 				Logf("Authentication after reconnect failed: %v", err)
-				c.closeStopCh()
-				if c.conn != nil {
-					c.conn.Close()
+				c.disconnect()
+				if IsAuthenticationError(err) {
+					c.client.ReportAuthenticationFailure(err)
+					c.WaitForCredentials()
+				} else {
+					time.Sleep(2 * time.Second)
 				}
-				c.connected = false
-				time.Sleep(2 * time.Second)
 				continue
 			}
+
+			c.client.ReportAuthenticationSuccess()
 
 			if payload, ok := response["payload"].(map[string]interface{}); ok {
 				c.client.SetMe(parseProfile(payload))
@@ -491,9 +574,28 @@ func (c *Connection) HandleReconnect(reason string) {
 		break
 	}
 
+	c.reconnectAttempts = 0
+	c.currentDelay = defaultReconnectDelay
+
 	c.reconnectLock.Lock()
 	c.performingReconnect = false
 	c.reconnectLock.Unlock()
+}
+
+func (c *Connection) disconnect() {
+	c.connected.Store(false)
+	c.closeStopCh()
+	if c.conn != nil {
+		c.conn.Close()
+	}
+}
+
+func (c *Connection) WaitForCredentials() {
+	Logf("Waiting %v before the next authorization attempt, update MAX_TOKEN in %s to restore the session", c.config.AuthRetryInterval, c.config.EnvPath)
+	time.Sleep(c.config.AuthRetryInterval)
+	if err := c.config.ReloadCredentials(); err != nil {
+		Logf("Failed to reload credentials: %v", err)
+	}
 }
 
 func castToMapArray(arr []interface{}) []map[string]interface{} {
@@ -515,10 +617,10 @@ func (c *Connection) Close() {
 		c.closeStopCh()
 	}
 
-	if c.conn != nil && c.connected {
+	if c.conn != nil && c.connected.Load() {
 		c.conn.Close()
 	}
-	c.connected = false
+	c.connected.Store(false)
 	c.requestBuilder = NewRequestBuilder(c.config)
 
 	if c.pingTicker != nil {
@@ -544,7 +646,7 @@ func (c *Connection) Close() {
 }
 
 func (c *Connection) IsConnected() bool {
-	return c.connected
+	return c.connected.Load()
 }
 
 func (c *Connection) IsReconnecting() bool {

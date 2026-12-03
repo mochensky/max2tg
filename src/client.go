@@ -2,6 +2,7 @@ package src
 
 import (
 	"fmt"
+	"math/rand"
 	"sync"
 	"time"
 )
@@ -20,11 +21,17 @@ type Client struct {
 	beforeReconnectHandlers []func(string)
 	afterReconnectHandlers  []func()
 	disconnectedHandlers    []func(string)
+	authFailureHandlers     []func(error)
+	authRestoredHandlers    []func()
+	authFailureReported     bool
 	startHandlers           []func()
 	stopHandlers            []func()
 	connectedHandlers       []func()
 	fromWebSocketHandlers   []func(string)
 	toWebSocketHandlers     []func(string)
+
+	openChatID  int
+	hasOpenChat bool
 
 	mu       sync.RWMutex
 	running  bool
@@ -43,6 +50,8 @@ func NewClient(config *Config) *Client {
 		beforeReconnectHandlers: []func(string){},
 		afterReconnectHandlers:  []func(){},
 		disconnectedHandlers:    []func(string){},
+		authFailureHandlers:     []func(error){},
+		authRestoredHandlers:    []func(){},
 		startHandlers:           []func(){},
 		stopHandlers:            []func(){},
 		connectedHandlers:       []func(){},
@@ -85,6 +94,48 @@ func (c *Client) OnDisconnected(handler func(string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.disconnectedHandlers = append(c.disconnectedHandlers, handler)
+}
+
+func (c *Client) OnAuthenticationFailure(handler func(error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.authFailureHandlers = append(c.authFailureHandlers, handler)
+}
+
+func (c *Client) OnAuthenticationRestored(handler func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.authRestoredHandlers = append(c.authRestoredHandlers, handler)
+}
+
+func (c *Client) ReportAuthenticationFailure(err error) {
+	c.mu.Lock()
+	if c.authFailureReported {
+		c.mu.Unlock()
+		return
+	}
+	c.authFailureReported = true
+	handlers := append([]func(error){}, c.authFailureHandlers...)
+	c.mu.Unlock()
+
+	for _, handler := range handlers {
+		handler(err)
+	}
+}
+
+func (c *Client) ReportAuthenticationSuccess() {
+	c.mu.Lock()
+	if !c.authFailureReported {
+		c.mu.Unlock()
+		return
+	}
+	c.authFailureReported = false
+	handlers := append([]func(){}, c.authRestoredHandlers...)
+	c.mu.Unlock()
+
+	for _, handler := range handlers {
+		handler()
+	}
 }
 
 func (c *Client) OnStart(handler func()) {
@@ -170,21 +221,25 @@ func (c *Client) Connect() error {
 		return err
 	}
 
-	response, err := c.connection.Authenticate(40)
+	response, err := c.connection.Authenticate(authChatsCount)
 	if err != nil {
+		c.connection.disconnect()
 		return err
 	}
 
 	rawPayload, ok := response["payload"].(map[string]interface{})
 	if !ok {
+		c.connection.disconnect()
 		return fmt.Errorf("authentication response missing payload")
 	}
 	profile := parseProfile(rawPayload)
+	c.mu.Lock()
 	c.me = &profile
 	if chatsData, ok := rawPayload["chats"].([]interface{}); ok {
 		c.chats = parseChats(castToMapArray(chatsData))
 	}
 	c.connectionTime = time.Now()
+	c.mu.Unlock()
 
 	for _, handler := range c.connectedHandlers {
 		handler()
@@ -200,9 +255,19 @@ func (c *Client) Start() error {
 		return nil
 	}
 
-	if err := c.Connect(); err != nil {
-		return err
+	for {
+		err := c.Connect()
+		if err == nil {
+			break
+		}
+		if !IsAuthenticationError(err) {
+			return err
+		}
+		Logf("Authentication failed: %v", err)
+		c.ReportAuthenticationFailure(err)
+		c.connection.WaitForCredentials()
 	}
+	c.ReportAuthenticationSuccess()
 
 	c.running = true
 	c.stopping = false
@@ -258,13 +323,13 @@ func (c *Client) handleMessage(messageData map[string]interface{}) {
 		return
 	}
 
-	chatID, _ := payload["chatId"].(float64)
+	chatID := ParseID(payload["chatId"])
 	messagePayload, ok := payload["message"].(map[string]interface{})
 	if !ok {
 		return
 	}
 
-	msg := parseMessage(messagePayload, int(chatID))
+	msg := parseMessage(messagePayload, chatID)
 
 	switch msg.Status {
 	case MessageStatusNORMAL:
@@ -345,10 +410,8 @@ func (c *Client) GetContacts(contactIDs []int) ([]Contact, error) {
 	if err != nil {
 		return nil, err
 	}
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
+	opcode, _ := parseInt(response["opcode"])
+	cmd, _ := parseInt(response["cmd"])
 	if opcode != int(GET_CONTACTS) || cmd != 1 {
 		return nil, NewInvalidResponseError("invalid contacts response")
 	}
@@ -376,10 +439,8 @@ func (c *Client) GetMessages(chatID int, backward, forward int, fromTime *int64)
 	if err != nil {
 		return nil, err
 	}
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
+	opcode, _ := parseInt(response["opcode"])
+	cmd, _ := parseInt(response["cmd"])
 	if opcode != int(GET_MESSAGES) || cmd != 1 {
 		return nil, NewInvalidResponseError("invalid messages response")
 	}
@@ -421,15 +482,13 @@ func (c *Client) GetVideoLink(videoAttachment Attachment, message Message) (stri
 	if !c.connection.IsConnected() {
 		return "", NewConnectionError("WebSocket not connected")
 	}
-	reqData := c.connection.GetRequestBuilder().GetVideoLink(videoAttachment.VideoID, message.ChatID, message.ID)
+	reqData := c.connection.GetRequestBuilder().GetVideoLink(videoAttachment.VideoID, videoAttachment.Token, message.ChatID, message.ID)
 	response, err := c.connection.sendAndReceive(reqData, 10*time.Second)
 	if err != nil {
 		return "", err
 	}
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
+	opcode, _ := parseInt(response["opcode"])
+	cmd, _ := parseInt(response["cmd"])
 	if opcode != int(GET_VIDEO) || cmd != 1 {
 		return "", NewInvalidResponseError("invalid video link response")
 	}
@@ -461,10 +520,8 @@ func (c *Client) GetFileLink(fileAttachment Attachment, message Message) (string
 	if err != nil {
 		return "", err
 	}
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
+	opcode, _ := parseInt(response["opcode"])
+	cmd, _ := parseInt(response["cmd"])
 	if opcode != int(GET_FILE) || cmd != 1 {
 		return "", NewInvalidResponseError("invalid file link response")
 	}
@@ -488,10 +545,8 @@ func (c *Client) GetChatInfo(chatIDs []int) ([]Chat, error) {
 	if err != nil {
 		return nil, err
 	}
-	opcodeFloat, _ := response["opcode"].(float64)
-	cmdFloat, _ := response["cmd"].(float64)
-	opcode := int(opcodeFloat)
-	cmd := int(cmdFloat)
+	opcode, _ := parseInt(response["opcode"])
+	cmd, _ := parseInt(response["cmd"])
 	if opcode != int(GET_CHATS) || cmd != 1 {
 		return nil, NewInvalidResponseError("invalid chats response")
 	}
@@ -504,4 +559,120 @@ func (c *Client) GetChatInfo(chatIDs []int) ([]Chat, error) {
 		return nil, NewInvalidResponseError("missing chats in response")
 	}
 	return parseChats(castToMapArray(chatsData)), nil
+}
+
+const maxStoriesOwners = 30
+
+func (c *Client) EmulateWebClient() {
+	if !c.config.ClientEmulation || !c.connection.IsConnected() {
+		return
+	}
+
+	me := c.GetMe()
+	chats := c.GetChats()
+
+	chatIDs := make([]int, 0, len(chats))
+	contactSet := map[int]struct{}{}
+	for _, chat := range chats {
+		chatIDs = append(chatIDs, chat.ID)
+		for userID := range chat.Participants {
+			if me == nil || userID != me.ID {
+				contactSet[userID] = struct{}{}
+			}
+		}
+	}
+	contactIDs := make([]int, 0, len(contactSet))
+	for userID := range contactSet {
+		contactIDs = append(contactIDs, userID)
+	}
+
+	rb := c.connection.GetRequestBuilder()
+	requests := []WebSocketPayload{rb.GetChats([]int{0})}
+	if len(chatIDs) > 0 {
+		requests = append(requests, rb.GetChats(chatIDs))
+	}
+	if me != nil {
+		requests = append(requests, rb.GetContacts([]int{me.ID}))
+	}
+	requests = append(requests,
+		rb.SyncBanners(),
+		rb.Ping(true),
+		rb.GetStories(len(chats)),
+		rb.SyncFolders(),
+		rb.SyncAssets("STICKER"),
+		rb.SyncAssets("FAVORITE_STICKER"),
+		rb.SyncAssets("REACTION"),
+		rb.SyncAssets("ANIMOJI_SET"),
+	)
+	if len(contactIDs) > 0 {
+		owners := contactIDs
+		if len(owners) > maxStoriesOwners {
+			owners = owners[:maxStoriesOwners]
+		}
+		requests = append(requests, rb.GetStoriesPreviews(owners), rb.GetPresence(contactIDs))
+	}
+
+	Logf("Client emulation: sending %d service requests", len(requests))
+	for _, request := range requests {
+		if err := c.connection.send(request); err != nil {
+			Logf("Client emulation request failed: %v", err)
+			return
+		}
+		time.Sleep(time.Duration(5+rand.Intn(40)) * time.Millisecond)
+	}
+}
+
+func (c *Client) OpenChat(chatID int) {
+	if !c.config.ClientEmulation || !c.connection.IsConnected() {
+		return
+	}
+
+	c.mu.Lock()
+	previous := c.openChatID
+	hadPrevious := c.hasOpenChat
+	c.openChatID = chatID
+	c.hasOpenChat = true
+	c.mu.Unlock()
+
+	if hadPrevious && previous != chatID {
+		if err := c.UnsubscribeFromChat(previous); err != nil {
+			Logf("Failed to unsubscribe from chat %d: %v", previous, err)
+		}
+	}
+	if !hadPrevious || previous != chatID {
+		if err := c.SubscribeToChat(chatID); err != nil {
+			Logf("Failed to subscribe to chat %d: %v", chatID, err)
+		}
+	}
+}
+
+func (c *Client) ResetOpenChat() {
+	c.mu.Lock()
+	c.hasOpenChat = false
+	c.mu.Unlock()
+}
+
+func (c *Client) MarkAsRead(message Message) {
+	if !c.config.ReadMessages {
+		return
+	}
+	if me := c.GetMe(); me != nil && message.SenderID == me.ID {
+		return
+	}
+
+	go func() {
+		delay := c.config.ReadMessagesDelay
+		if delay > 0 {
+			delay += time.Duration(rand.Int63n(int64(delay)/2 + 1))
+		}
+		time.Sleep(delay)
+
+		if !c.connection.IsConnected() {
+			return
+		}
+		request := c.connection.GetRequestBuilder().ReadMessage(message.ChatID, message.ID, GetMessageTime(message))
+		if _, err := c.connection.sendAndReceive(request, 10*time.Second); err != nil {
+			Logf("Failed to mark message %d as read: %v", message.ID, err)
+		}
+	}()
 }
