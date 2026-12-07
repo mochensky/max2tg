@@ -1,35 +1,80 @@
 # max2tg
 
-A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram.org). Connects to MAX via WebSocket on behalf of your account and forwards messages to specified Telegram chats or topics in real time.
+A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram.org). Connects to MAX via WebSocket on behalf of your accounts, just like the web.max.ru web client, forwards messages to Telegram chats and topics in real time and lets you reply from Telegram back to MAX.
+
+## Contents
+
+- **Getting started**
+  - [Features](#features)
+  - [Requirements](#requirements)
+  - [Installation](#installation)
+  - [Initial setup](#initial-setup)
+- **Configuration**
+  - [How the config works](#how-the-config-works)
+  - [Multiple accounts](#multiple-accounts)
+  - [Chat routes](#chat-routes)
+  - [Automatic topic creation](#automatic-topic-creation)
+- **Features**
+  - [Sending messages from Telegram to MAX](#sending-messages-from-telegram-to-max)
+  - [Ghost mode](#ghost-mode)
+  - [Reading messages](#reading-messages)
+  - [Message format](#message-format)
+  - [Media and Telegram limits](#media-and-telegram-limits)
+- **Connection and security**
+  - [Proxy](#proxy)
+  - [MAX session expiration](#max-session-expiration)
+  - [MAX and browser versions](#max-and-browser-versions)
+  - [Web client emulation](#web-client-emulation)
+- **Maintenance**
+  - [Logs](#logs)
+  - [Database](#database)
+  - [Upgrading from 1.x](#upgrading-from-1x)
+- **Deployment**
+  - [VPS / server (systemd)](#vps--server-systemd)
+  - [Windows service](#windows-service)
+  - [Docker](#docker)
+- [Project structure](#project-structure)
 
 ## Features
 
-- **Message forwarding** — text, photos, audio, voice messages, videos, files. Each message is displayed with the original sender's name.
-- **Edit sync** — when a message is edited in MAX, the corresponding Telegram message updates automatically.
-- **Deletion handling** — deleted messages are either removed from Telegram or marked with a `[Deleted ...]` label (configurable).
+**Forwarding from MAX to Telegram**
+
+- **All message types** — formatted text, photos, videos, files, audio, voice messages, forwarded messages and replies.
+- **Edits and deletions** — edited messages are updated in Telegram, deleted ones are removed or marked with a `[Deleted ...]` label.
 - **System events** — joining a chat, adding and removing members, chat creation.
 - **History sync** — on startup and after reconnection, missed messages are fetched and forwarded.
-- **Routing** — each MAX chat can be directed to a separate Telegram chat or topic.
-- **Automatic topic creation** — for new MAX chats the bot creates a topic in a Telegram group by itself and saves the route to the config.
-- **Auto-reconnect** — on connection loss, the bot reconnects with exponential backoff.
-- **Debug notifications** — optionally sends personal Telegram messages on disconnect, reconnect and MAX session expiration.
-- **Customizable message format** — the look of every message is defined by templates with variables and HTML markup.
-- **Session recovery without restart** — when the MAX session expires, the bot reports it and picks up a new token from `.env` by itself.
-- **Browser-like behavior** — the binary protocol, headers and requests repeat the MAX web client, MAX and Yandex Browser versions are updated automatically at startup.
-- **Web client emulation** — optionally the bot sends the same service requests as a real browser.
-- **Reading messages** — optionally the bot marks forwarded messages as read in MAX.
-- **Logging** — each run writes a separate log file.
-- **Sending media without saving to disk** — by default, media from MAX is streamed to Telegram without saving it to disk; saving can be enabled in the settings.
-- **Download cleanup** — downloaded media can be deleted automatically by age or by a folder size limit.
-- **Self-hosted Telegram Bot API** — support for a self-hosted Telegram Bot API server and configurable file size limits (up to 2000 MB).
-- **Docker** — a ready-made image and `docker-compose.yml` for quick deployment.
+- **Routing** — each MAX chat goes to its own Telegram chat or topic, and for new chats the bot creates topics by itself.
+- **Customizable format** — the look of messages is defined by templates with variables and HTML markup.
+
+**Sending from Telegram to MAX**
+
+- **Replies from Telegram** — messages from Telegram are sent to MAX on behalf of the account, a reply stays a reply.
+- **Media and albums** — photos, videos, files and voice messages, as well as whole albums.
+- **Edits** — editing a message in Telegram changes it in MAX too.
+- **Like a real user** — before sending, the chat is marked as read and "typing..." is shown.
+
+**Accounts and security**
+
+- **Multiple MAX accounts** — each one has its own routes, bot, proxy, browser, message format and any other settings.
+- **Multiple Telegram bots** — one bot can serve several accounts.
+- **Ghost mode** — the account is not shown as online in MAX.
+- **Browser-like behavior** — the binary protocol, headers and requests repeat the MAX web client, MAX and Yandex Browser versions are updated automatically.
+- **Session recovery without restart** — when a session expires, the bot reports it and picks up a new token from `.env` by itself.
+- **SOCKS5 proxy** — separately for MAX of each account and for each bot.
+
+**Maintenance**
+
+- **Flexible logs** — levels, modules, text or JSON, log rotation.
+- **Media without saving to disk** — media is streamed, RAM usage does not depend on the file size.
+- **Self-hosted Telegram Bot API** — files up to 2000 MB.
+- **Docker** — a ready-made image and `docker-compose.yml`.
 
 ## Requirements
 
 - A MAX account
 - A Telegram bot token (get one from [@BotFather](https://t.me/BotFather))
-- Go 1.21+ (only needed when building from source; not required for pre-built binaries)
-- Very low resource usage: typically under 48 MB RAM and under 3% of a single CPU core
+- Go 1.25+ (only when building from source, not needed for pre-built binaries)
+- Minimum system requirements: usually less than 48 MB of RAM and less than 3% of one CPU core per account
 
 ## Installation
 
@@ -57,26 +102,13 @@ On Windows via PowerShell:
 
 ### Option 3: Docker
 
-See the [Running in Docker](#running-in-docker) section.
+See the [Docker](#docker) section.
 
-## Getting MAX credentials
-
-You need two values: a **token** and a **device ID**. Both are stored in your browser's local storage after logging in.
-
-1. Open [web.max.ru](https://web.max.ru) and sign in to your account.
-2. Press `F12` (or `Ctrl+Shift+I`) to open DevTools.
-3. Go to the **Application** tab (Chrome/Edge) or **Storage** tab (Firefox).
-4. Open **Local Storage** → `https://web.max.ru`.
-5. Find the key `__oneme_auth` — inside it, find the `token` field. This is your `MAX_TOKEN`.
-6. Find the key `__oneme_device_id`. This is your `MAX_DEVICE_ID`.
-
-> **Important:** the token is tied to your browser session. If you log out of MAX in the browser, the token becomes invalid and you will need to get a new one.
-
-## Setup
+## Initial setup
 
 ### Step 1: First run
 
-On first run, the program creates the configuration files and exits.
+On the first run the program creates the configuration files and exits.
 
 **Linux:**
 
@@ -85,7 +117,7 @@ chmod +x max2tg-linux-amd64
 ./max2tg-linux-amd64
 ```
 
-**Windows:** run from the command line rather than double-clicking — otherwise the window closes immediately and you won't see any output:
+**Windows:** run it from the command line rather than by double-clicking, otherwise the window closes right after the program exits and you will not see the messages:
 
 ```cmd
 cd C:\path\to\max2tg
@@ -96,359 +128,394 @@ After the first run you will see:
 
 ```
 Created default config at data/config.yml
-Created .env file at data/.env, please fill in your credentials
+Failed to load config: created .env file at data/.env, please fill in your credentials
 ```
 
-### Step 2: Fill in `data/.env`
+### Step 2: Get the MAX session credentials
 
-Open `data/.env` in any text editor and fill in the values:
+Every account needs two values: a **token** and a **device ID**. Both are stored in the browser's local storage after you log in.
+
+1. Open [web.max.ru](https://web.max.ru) and log in.
+2. Press `F12` (or `Ctrl+Shift+I`) to open DevTools.
+3. Go to the **Application** tab (Chrome/Edge) or **Storage** (Firefox).
+4. Open **Local Storage** → `https://web.max.ru`.
+5. Find the `__oneme_auth` key and the `token` field inside it. This is your `MAX_TOKEN`.
+6. Find the `__oneme_device_id` key. This is your `MAX_DEVICE_ID`.
+
+> [!IMPORTANT]
+> The token is tied to the browser session. If you log out of MAX in the browser, the token becomes invalid and you will need to get a new one. To keep the session separate from your main one, log in to MAX in a separate browser profile and simply close the tab.
+
+### Step 3: Create a Telegram bot
+
+1. Open [@BotFather](https://t.me/BotFather) in Telegram.
+2. Send `/newbot`, follow the instructions and copy the token.
+3. Add the bot to the target Telegram group or channel and make it an administrator.
+
+### Step 4: Fill in `data/.env`
 
 ```env
 MAX_TOKEN=your_token_from_local_storage
 MAX_DEVICE_ID=your_device_id_from_local_storage
 TG_TOKEN=your_telegram_bot_token
-TG_DEBUG_USER_ID=your_telegram_user_id
+TG_DEBUG_USER_ID=0
 ```
 
-`TG_DEBUG_USER_ID` is optional. If set, the bot will send you personal messages on disconnect, reconnect and MAX session expiration. You can find your ID via [@userinfobot](https://t.me/userinfobot).
+`TG_DEBUG_USER_ID` is optional. If you set your Telegram user ID, the bot will send you notifications about disconnections, reconnections and MAX session expiration. You can find your ID via [@userinfobot](https://t.me/userinfobot).
 
-### Step 3: Create a Telegram bot
+### Step 5: Configure routes in `data/config.yml`
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram.
-2. Send `/newbot` and follow the instructions.
-3. Copy the token into the `TG_TOKEN` field in your `.env` file.
-4. Add the bot to the target Telegram group or channel.
-5. Grant the bot administrator rights.
-
-### Step 4: Configure routes in `data/config.yml`
-
-The `chats` section maps each MAX chat to a Telegram destination. At least one route is required, or [automatic topic creation](#automatic-topic-creation) must be enabled.
+Find the `accounts` section at the end of the config and add a route to `chats`: which MAX chat goes to which Telegram chat.
 
 ```yaml
-chats:
-  # Route MAX chat 123456789 to a Telegram group/channel (no topic)
-  - max_chat_id: 123456789
-    telegram_chat_id: -1001234567890
-    telegram_topic_id: 0
-
-  # Route MAX chat 987654321 to topic #5 of a group
-  - max_chat_id: 987654321
-    telegram_chat_id: -1009876543210
-    telegram_topic_id: 5
+accounts:
+  - name: "main"
+    token: "${MAX_TOKEN}"
+    device_id: "${MAX_DEVICE_ID}"
+    bot: "main"
+    debug_user_id: ${TG_DEBUG_USER_ID}
+    auto_topics_chat_id: 0
+    chats:
+      - max_chat_id: 123456789
+        telegram_chat_id: -1001234567890
+        telegram_topic_id: 0
 ```
 
-**How to find `max_chat_id`:** open the chat on [web.max.ru](https://web.max.ru) — the ID will be in the URL.
+See [Chat routes](#chat-routes) for details.
 
-**How to find `telegram_chat_id`:** add [@getidsbot](https://t.me/getidsbot) to the group, or use a third-party Telegram client. Group and channel IDs are negative numbers like `-1001234567890`.
-
-### Step 5: Run
-
-**Linux:**
+### Step 6: Run
 
 ```bash
 ./max2tg-linux-amd64
-```
-
-**Windows:**
-
-```cmd
-cd C:\path\to\max2tg
-max2tg-windows-amd64.exe
 ```
 
 On a successful start you will see:
 
 ```
-[16.04.2026 12:00:00] Starting max2tg 1.5.0...
-[16.04.2026 12:00:00] Application is up to date (1.5.0)
-[16.04.2026 12:00:01] Connected to WebSocket
-[16.04.2026 12:00:01] Connected as Ivan (ID: 12345678)
+[07.12.2026 12:00:00] [INFO] [app] Starting max2tg 2.0.0...
+[07.12.2026 12:00:00] [INFO] [app] Application is up to date (2.0.0)
+[07.12.2026 12:00:00] [INFO] [app] Starting 1 account(s)
+[07.12.2026 12:00:01] [INFO] [max] [main] Connected to WebSocket
+[07.12.2026 12:00:01] [INFO] [bridge] [main] Connected as John (ID: 12345678)
 ```
 
-Press `Ctrl+C` in the terminal to stop.
+Press `Ctrl+C` to stop.
 
-## Deploying on a VPS / server
+## How the config works
 
-Running max2tg on a Linux server keeps it online 24/7. Below is a minimal `systemd` setup.
+All settings are stored in `data/config.yml`, tokens are stored in `data/.env`. The config is split into four parts in the same order as this documentation:
 
-### 1. Upload the binary to the server
+1. **General settings of the program** — paths, timezone and logs.
+2. **Bots and accounts** — Telegram bots (`bots`) and MAX accounts (`accounts`) with their routes. This is where the main things are configured.
+3. **Shared settings of accounts** — features, message format, connection and browser. These are default values for all accounts: **any** of them can be overridden inside an account.
+4. **Media** — saving media to disk, download cleanup and retries.
 
-```bash
-scp max2tg-linux-amd64 user@your-server:/opt/max2tg/max2tg-linux-amd64
-ssh user@your-server
-chmod +x /opt/max2tg/max2tg-linux-amd64
-```
+Settings of the first and the fourth parts belong to the whole program and cannot be set inside an account: if, for example, you put `db_path` or `log` into an account, the bot reports an error at startup. The exception is `timezone`: an account can set its own timezone for the time in its messages, while logs always use the shared one.
 
-### 2. Run once to generate the configuration files
+Values like `${NAME}` are taken from the `.env` file (its path is set by `env_path`) or from environment variables. This way tokens are not stored in the config, so the config can be shown to others or kept in git. If a variable is used in the config but is not set, the bot reports it at startup.
 
-```bash
-cd /opt/max2tg
-./max2tg-linux-amd64
-```
-
-Then fill in `/opt/max2tg/data/.env` and `/opt/max2tg/data/config.yml` as described above.
-
-### 3. Create a systemd service
-
-Create the file `/etc/systemd/system/max2tg.service`:
-
-```ini
-[Unit]
-Description=max2tg
-After=network.target
-
-[Service]
-Type=simple
-User=your_linux_username
-WorkingDirectory=/opt/max2tg
-ExecStart=/opt/max2tg/max2tg-linux-amd64
-Restart=on-failure
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### 4. Enable and start the service
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable max2tg
-sudo systemctl start max2tg
-```
-
-### Commands
-
-```bash
-# Check status
-sudo systemctl status max2tg
-
-# Stream logs in real time
-sudo journalctl -u max2tg -f
-
-# Restart after a config change
-sudo systemctl restart max2tg
-
-# Stop
-sudo systemctl stop max2tg
-```
-
-Log files are also written to `data/logs/` — each run gets its own file.
-
-## Running on Windows as a service
-
-To keep the bot running after closing the terminal, register it as a Windows service via [NSSM](https://nssm.cc):
-
-```cmd
-nssm install max2tg C:\path\to\max2tg\max2tg-windows-amd64.exe
-nssm start max2tg
-```
-
-## Running in Docker
-
-A ready-made image is published to `ghcr.io/mochensky/max2tg` with every release (for `amd64` and `arm64`). All data — config, `.env`, database, logs and downloads — is stored in the `data/` folder next to `docker-compose.yml`.
-
-### 1. Download `docker-compose.yml`
-
-```bash
-mkdir max2tg && cd max2tg
-curl -O https://raw.githubusercontent.com/mochensky/max2tg/main/docker-compose.yml
-```
-
-### 2. Run once to generate the configuration files
-
-```bash
-docker compose run --rm max2tg
-```
-
-`config.yml` and `.env` will appear in the `data/` folder. Fill them in as described above (steps 2–4).
-
-### 3. Start the container
-
-```bash
-docker compose up -d
-```
-
-The container restarts automatically on failure and after a server reboot.
-
-### Commands
-
-```bash
-# Stream logs in real time
-docker compose logs -f
-
-# Restart after a config change
-docker compose restart
-
-# Update to the latest version
-docker compose pull
-docker compose up -d
-
-# Stop
-docker compose down
-```
-
-### Building the image from source
-
-If you want to build the image yourself, run this in the source folder:
-
-```bash
-docker build -t max2tg .
-```
-
-Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `docker-compose.yml`.
-
-## Configuration
-
-All settings are stored in `data/config.yml`. Tokens (`MAX_TOKEN`, `MAX_DEVICE_ID`, `TG_TOKEN`, `TG_DEBUG_USER_ID`) go in `data/.env`.
+**1. General settings of the program** (top level only)
 
 ```yaml
 # Paths to data
 env_path: "data/.env"
 db_path: "data/database.db"
-log_path: "data/logs"
 download_path: "data/downloads"
 
-# If false — media is streamed from MAX to Telegram and is not saved to disk
-# If true — media from MAX is additionally saved to disk in download_path
-save_media: false
-
-# Automatic cleanup of the download folder (0 — disabled)
-# Files older than this are deleted (e.g. 24h — one day, 168h — one week)
-download_max_age: 0s
-# Maximum size of the download folder in MB — when exceeded, the oldest files are deleted first
-download_max_size_mb: 0
-# How often to check the download folder
-download_cleanup_interval: 1h0m0s
-
-# Timezone for timestamps in logs and messages (IANA format)
-# Examples: Europe/Moscow, America/New_York, Europe/Berlin, UTC
+# Timezone for timestamps in logs and messages (IANA format: Europe/Moscow, UTC, etc.)
 timezone: "Europe/Moscow"
 
-# How many recent messages to check during history sync
-sync_history_depth: 30
+# Logging, see "Logs"
+log:
+  path: "data/logs"
+  level: info
+```
 
-# If true — deleted messages are marked [Deleted ...] instead of being removed
-save_deleted: true
+**2. Bots and accounts**
 
-# If true — messages exceeding Telegram limits are truncated instead of skipped
-# Caption limit: 1024 chars, message limit: 4096 chars
-truncate_long_messages: true
+```yaml
+bots:
+  - name: "main"
+    token: "${TG_TOKEN}"
+    api_url: "https://api.telegram.org"
+    file_size_limit_mb: 50
+    photo_size_limit_mb: 10
+    proxy: ""
 
-# Telegram Bot API server address (change it only if you use your own self-hosted server)
-telegram_api_url: "https://api.telegram.org"
+accounts:
+  - name: "main"
+    token: "${MAX_TOKEN}"
+    device_id: "${MAX_DEVICE_ID}"
+    bot: "main"
+    debug_user_id: ${TG_DEBUG_USER_ID}
+    auto_topics_chat_id: 0
+    chats:
+      - max_chat_id: 123456789
+        telegram_chat_id: -1001234567890
+        telegram_topic_id: 0
+```
 
-# Maximum size of media sent to Telegram in MB
-# Larger files are not downloaded — a note with the file size is added to the message instead
-telegram_file_size_limit_mb: 50
-# Photos larger than this are sent as files
-telegram_photo_size_limit_mb: 10
+| Account field | Description |
+|---|---|
+| `name` | name of the account in logs and in the database, do not change it after the first start |
+| `token`, `device_id` | MAX session credentials |
+| `bot` | name of a bot from the `bots` section, can be omitted if there is only one bot |
+| `debug_user_id` | Telegram user who receives notifications (0 — disabled) |
+| `auto_topics_chat_id` | group for [automatic topic creation](#automatic-topic-creation) |
+| `chats` | [chat routes](#chat-routes) |
 
-# Retry settings for Telegram API requests
-max_retries: 5
-base_retry_delay: 1s
+**3. Shared settings of accounts** (any of them can be overridden in an account)
 
-# Retry settings for downloading media from MAX
-media_download_max_retries: 5
-media_download_retry_delay: 1s
+```yaml
+# Sending messages from Telegram to MAX, see "Sending messages from Telegram to MAX"
+telegram_to_max:
+  enabled: false
+  allowed_users: []
+  typing: true
+  show_online: false
 
-# How long to wait for a WebSocket ping response before reconnecting
-ping_timeout: 1m30s
+# Ghost mode, see "Ghost mode"
+ghost_mode: false
 
-# How often to retry authorization after the MAX session has expired
-auth_retry_interval: 5m
-
-# Full emulation of the MAX web client (more service requests, more traffic)
-client_emulation: false
-
-# Mark forwarded messages as read in MAX and the delay before marking
+# Mark forwarded messages as read, see "Reading messages"
 read_messages: false
 read_messages_delay: 2s
 
-# ID of a Telegram group with topics enabled for automatic topic creation (0 — disabled)
-auto_topics_chat_id: 0
+# How many recent chat messages to check during history sync
+sync_history_depth: 30
+
+# Mark deleted messages with a [Deleted ...] label instead of removing them
+save_deleted: true
+
+# Truncate messages that are too long instead of skipping them (caption — 1024 chars, message — 4096)
+truncate_long_messages: true
+
+# Message format, see "Message format"
+message_format: ...
+
+# SOCKS5 proxy for MAX, see "Proxy"
+proxy: ""
+
+# How often to retry authorization after the MAX session has expired, see "MAX session expiration"
+auth_retry_interval: 5m0s
+
+# How long to wait for a ping response before reconnecting
+ping_timeout: 1m30s
+
+# Full web client emulation, see "Web client emulation"
+client_emulation: false
+
+# Browser that the bot introduces itself as and headers of media requests, see "MAX and browser versions"
+user_agent: ...
+video_headers: ...
 ```
 
-### Saving media to disk
-
-By default (`save_media: false`) media from MAX is not saved to disk: photos, videos, files and audio are streamed from MAX to Telegram in small chunks, without loading the whole file into memory. The download folder stays empty.
-
-If you want to keep copies of all media, enable saving:
+**4. Media** (top level only)
 
 ```yaml
-save_media: true
+# Whether to save media from MAX to disk, see "Media and Telegram limits"
+save_media: false
+
+# Automatic cleanup of the download folder (0 — disabled)
+download_max_age: 0s
+download_max_size_mb: 0
+download_cleanup_interval: 1h0m0s
+
+# Retries of downloading media from MAX and of Telegram requests
+media_download_max_retries: 5
+media_download_retry_delay: 1s
+max_retries: 5
+base_retry_delay: 1s
 ```
 
-All media is then first streamed to `download_path` (`images/`, `videos/`, `files/`, `audio/`) and then streamed to Telegram the same way.
+If a setting is missing in the config, its default value is used, so the config can be really short.
 
-In both modes RAM usage does not depend on the file size — the bot can run even on low-memory devices, such as a router.
+## Multiple accounts
 
-### Telegram limits
+Every account can work through its own Telegram bot, with its own browser, its own message format, its own proxy — with any settings from the third part of the config. An account only needs the settings that differ from the shared ones: everything else is taken from the top. Overrides are merged with shared values, so, for example, you can change one field of `user_agent` and keep the rest shared.
 
-The public Telegram Bot API does not allow bots to send files larger than **50 MB**, or photos larger than **10 MB**. These limits are set by the `telegram_file_size_limit_mb` and `telegram_photo_size_limit_mb` settings:
+Keep the tokens of every account and bot in `.env` under their own names:
 
-- photos larger than `telegram_photo_size_limit_mb` are sent as files;
-- media larger than `telegram_file_size_limit_mb` is not downloaded or sent — instead, a note with the file size is added to the message, e.g. `[Файл слишком много весит (200.2МБ)]`.
-
-### Self-hosted Telegram Bot API server
-
-If you use your own [Telegram Bot API](https://github.com/tdlib/telegram-bot-api) server running in `--local` mode, bots can send files up to **2000 MB**. Set your server address and raise the limit:
+```env
+MAX_TOKEN=token_of_the_first_account
+MAX_DEVICE_ID=device_id_of_the_first_account
+WORK_MAX_TOKEN=token_of_the_second_account
+WORK_MAX_DEVICE_ID=device_id_of_the_second_account
+FAMILY_MAX_TOKEN=token_of_the_third_account
+FAMILY_MAX_DEVICE_ID=device_id_of_the_third_account
+TG_TOKEN=token_of_the_first_bot
+WORK_TG_TOKEN=token_of_the_second_bot
+```
 
 ```yaml
-telegram_api_url: "http://127.0.0.1:8081"
-telegram_file_size_limit_mb: 2000
+bots:
+  - name: "main"
+    token: "${TG_TOKEN}"
+  - name: "work"
+    token: "${WORK_TG_TOKEN}"
+    proxy: "socks5://user:password@proxy.example.com:1080"
+
+accounts:
+  # Shared bot, shared browser and shared message format
+  - name: "main"
+    token: "${MAX_TOKEN}"
+    device_id: "${MAX_DEVICE_ID}"
+    bot: "main"
+    chats:
+      - max_chat_id: 123456789
+        telegram_chat_id: -1001234567890
+        telegram_topic_id: 0
+
+  # Its own bot, proxy, browser and message format
+  - name: "work"
+    token: "${WORK_MAX_TOKEN}"
+    device_id: "${WORK_MAX_DEVICE_ID}"
+    bot: "work"
+    proxy: "socks5://user:password@another-proxy.example.com:1080"
+    timezone: "Asia/Yekaterinburg"
+    user_agent:
+      user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+      sec_ch_ua: '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"'
+      device_name: "Google Chrome 158.0"
+      screen: "1440x2560 1.0x"
+    message_format:
+      time_format: "15:04"
+      message: |-
+        <b>{{.Sender}}</b> · {{.Time}}
+
+        {{.Text}}
+    chats:
+      - max_chat_id: 987654321
+        telegram_chat_id: -1009876543210
+        telegram_topic_id: 0
+
+  # The same bot as the first account, but in ghost mode and with sending from Telegram
+  - name: "family"
+    token: "${FAMILY_MAX_TOKEN}"
+    device_id: "${FAMILY_MAX_DEVICE_ID}"
+    bot: "main"
+    ghost_mode: true
+    telegram_to_max:
+      enabled: true
+      allowed_users:
+        - 123456789
+    chats:
+      - max_chat_id: 555555555
+        telegram_chat_id: -1005555555555
+        telegram_topic_id: 0
 ```
 
-Media is streamed, so even multi-gigabyte files do not increase RAM usage.
+Every account works independently: it has its own MAX connection, its own reconnections, its own messages in the database and its own tag in logs (`[main]`, `[work]`, `[family]`). If one account cannot connect, the others keep working.
 
-### Download cleanup
+> [!TIP]
+> It is better to use a separate `device_id` for every account and, if there are many accounts, a separate proxy, so that the accounts do not look like the same browser.
 
-With `save_media: true`, saved media is not deleted by default. To keep it from piling up on disk, you can enable automatic cleanup — by file age, by total folder size, or both at once.
+> [!NOTE]
+> With `auto_update: true` the MAX version (`app_version`) is updated for all accounts, while the Yandex Browser and Chromium versions are put only into a User-Agent with `YaBrowser`. A custom User-Agent, such as Google Chrome, is not changed automatically.
 
-```yaml
-# Delete files older than a week
-download_max_age: 168h
+## Chat routes
 
-# Keep the download folder under 1 GB
-download_max_size_mb: 1024
-
-# Check the folder once an hour
-download_cleanup_interval: 1h
-```
-
-Files downloaded less than 10 minutes ago are never deleted, so media that is being sent to Telegram right now is not removed.
-
-### Automatic topic creation
-
-The bot can create topics by itself for MAX chats that don't have a route yet: as soon as a message arrives from such a chat, the bot creates a new topic in a Telegram group named after the chat (for private chats — after the other person), forwards the message there and immediately saves the route to the `chats` section of `config.yml`.
-
-What you need to do:
-
-1. Enable topics in the Telegram group: **Manage group → Topics**.
-2. Add the bot to the group as an administrator with the **Manage topics** right.
-3. Set the group ID in `config.yml`:
-
-```yaml
-auto_topics_chat_id: -1001234567890
-```
-
-Created routes look the same as routes added manually — the bot adds a comment with the chat name above each of them:
+The `chats` section of an account links MAX chats with Telegram chats. At least one route is required, or [automatic topic creation](#automatic-topic-creation) must be enabled.
 
 ```yaml
 chats:
-  # Ivan Ivanov
+  # MAX chat 123456789 to a Telegram group or channel without a topic
   - max_chat_id: 123456789
     telegram_chat_id: -1001234567890
-    telegram_topic_id: 15
+    telegram_topic_id: 0
+
+  # MAX chat 987654321 to topic #5 of a group
+  - max_chat_id: 987654321
+    telegram_chat_id: -1009876543210
+    telegram_topic_id: 5
 ```
 
-Topics are created for **all** MAX chats without a route, including private chats, groups and channels. A route can be changed manually — for example, to a different `telegram_topic_id`. If you remove a route from the config, the bot will create a new topic on the next message from that chat.
+**How to find `max_chat_id`:** open the chat on [web.max.ru](https://web.max.ru), the ID is in the page address.
 
-On startup the bot checks that topics are enabled in the specified group and writes a warning to the log if they are not.
+**How to find `telegram_chat_id`:** add [@getidsbot](https://t.me/getidsbot) to the group or use a third-party Telegram client. Group and channel IDs are negative numbers like `-1001234567890`. The topic ID can be seen in a link to any message of the topic.
 
-### Message format
+## Automatic topic creation
 
-The look of every message the bot sends to Telegram is configured in the `message_format` section. Templates use the [Go text/template](https://pkg.go.dev/text/template) syntax and the result is sent to Telegram with HTML markup, so you can use `<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<blockquote>` and `<a href="...">` links. The defaults reproduce the format of previous versions. If a field is missing or empty, its default value is used.
+The bot can create topics for MAX chats that have no route yet: as soon as a message arrives from such a chat, the bot creates a new topic in the group named after the chat (for private chats, after the other person), forwards the message there and saves the route to the database.
+
+1. Enable topics in the Telegram group: **Manage group → Topics**.
+2. Add the bot to the group as an administrator with the **Manage topics** right.
+3. Set the group ID in the account:
+
+```yaml
+accounts:
+  - name: "main"
+    auto_topics_chat_id: -1001234567890
+```
+
+Topics are created for **all** MAX chats without a route, including private chats, groups and channels. Routes from the config take precedence over saved ones: to send a chat somewhere else, just add it to `chats`. The topic name is defined by the `message_format.topic_title` template.
+
+At startup the bot checks that topics are enabled in the group and writes a warning to the log if they are not.
+
+## Sending messages from Telegram to MAX
+
+The bot can send messages in the other direction too: everything you write in a routed Telegram chat or topic is sent to the linked MAX chat on behalf of the account.
+
+```yaml
+telegram_to_max:
+  enabled: true
+  allowed_users:
+    - 123456789
+  typing: true
+  show_online: false
+```
+
+- `allowed_users` — Telegram user IDs that are allowed to write to MAX. Messages of other group members are ignored, so the list is required.
+- `typing` — show "typing..." in MAX before sending, the duration depends on the length of the text.
+- `show_online` — works only in [ghost mode](#ghost-mode): after sending, the account appears online for a minute, as a real user who has just written a message. Disabled by default, so the account stays invisible even while sending.
+
+What is supported:
+
+| In Telegram | In MAX |
+|---|---|
+| a message in a chat or topic | a message in the linked chat |
+| a reply to a message | a reply to the same message (if it is in the database) |
+| bold, italic, underlined, strikethrough, monospace text, quotes, links | the same formatting |
+| photos, videos, GIFs, video notes | photos and videos |
+| files, music, voice messages | files |
+| an album | one message with all attachments |
+| editing a message | editing the message in MAX |
+
+Before every message the bot "opens" the MAX chat and marks it as read, as a person does: a message is never sent into a chat with unread messages. If a message cannot be sent, the bot replies in Telegram with the reason (the `message_format.send_failed` template).
+
+Requirements:
+
+1. The bot must see messages of the group: disable the bot's **privacy mode** in [@BotFather](https://t.me/BotFather) (`/setprivacy` → `Disable`) or make the bot an administrator.
+2. The bot cannot be used by another program at the same time: Telegram delivers updates to only one receiver.
+
+> [!NOTE]
+> Telegram does not notify bots about deleted messages, so deletions in Telegram are not carried over to MAX. The public Telegram Bot API lets bots download files only up to 20 MB, there is no such limit with a [self-hosted Bot API server](#media-and-telegram-limits). Stickers are not sent to MAX.
+
+## Ghost mode
+
+In ghost mode the account is not shown as online in MAX and stays "last seen recently" for others, as if the web.max.ru tab is in the background. Messages are forwarded as usual.
+
+```yaml
+ghost_mode: true
+```
+
+The setting can be enabled for all accounts at the top level of the config or only for a specific account.
+
+When [sending from Telegram](#sending-messages-from-telegram-to-max), the account stays invisible by default too. If you want it to look like a real person who has just written a message, enable `telegram_to_max.show_online`: the account appears online for a minute and then becomes invisible again.
+
+## Reading messages
+
+By default the bot does not mark messages as read, so they stay unread in MAX until you open the chat. If `read_messages` is enabled, every message forwarded to Telegram is marked as read, just as if you had read it in the browser. The mark is sent after the `read_messages_delay` delay plus a random part of up to half of it.
+
+```yaml
+read_messages: true
+read_messages_delay: 2s
+```
+
+Regardless of this setting, when [sending from Telegram](#sending-messages-from-telegram-to-max) the chat is always marked as read before sending.
+
+## Message format
+
+The look of all messages the bot sends to Telegram is configured in the `message_format` section. Templates use the [Go text/template](https://pkg.go.dev/text/template) syntax, the result is sent with Telegram HTML markup, so you can use `<b>`, `<i>`, `<u>`, `<s>`, `<code>`, `<blockquote>` and `<a href="...">` links. If a field is missing or empty, the default value is used.
 
 ```yaml
 message_format:
@@ -487,10 +554,13 @@ message_format:
   # Note about a file that exceeds the Telegram size limit
   file_too_large: '[Файл слишком много весит ({{.Size}})]'
 
-  # Title of automatically created topics
+  # Reply in Telegram when a message could not be sent to MAX
+  send_failed: 'Не удалось отправить сообщение в MAX: {{.Error}}'
+
+  # Name of automatically created topics
   topic_title: '{{.Title}}'
 
-  # Debug messages (sent without markup)
+  # Notifications for debug_user_id (sent without markup)
   debug:
     disconnected: 'Disconnected: {{.Reason}}'
     reconnected: 'Reconnected!'
@@ -502,28 +572,38 @@ message_format:
 
 | Variable | Description |
 |---|---|
-| `{{.Sender}}` | sender's name |
-| `{{.SenderID}}` | sender's ID in MAX |
+| `{{.Sender}}` | sender name |
+| `{{.SenderID}}` | sender ID in MAX |
 | `{{.ChatTitle}}` | MAX chat title (for private chats — the other person's name) |
 | `{{.ChatID}}` | chat ID in MAX |
 | `{{.MessageID}}` | message ID in MAX |
-| `{{.Time}}` | sending time in the `time_format` format |
-| `{{.Timestamp}}` | sending time as Unix time (seconds) |
+| `{{.Time}}` | send time in the `time_format` format |
+| `{{.Timestamp}}` | send time as Unix time (seconds) |
 | `{{.Edited}}` / `{{.EditTime}}` | whether the message was edited and when |
 | `{{.Deleted}}` / `{{.DeleteTime}}` | whether the message was deleted and when (with `save_deleted: true`) |
 | `{{.Forwarded}}` / `{{.ForwardedFrom}}` | whether the message is forwarded and from whom |
 | `{{.Text}}` | message text (for forwarded messages — the text of the forwarded message) |
 | `{{.MessageText}}` | the message's own text |
-| `{{.ForwardedText}}` | text of the forwarded message |
+| `{{.ForwardedText}}` | the text of the forwarded message |
 | `{{.Reply}}` | whether the message is a reply |
 | `{{.Attachments}}` | number of attachments |
 | `{{.Notes}}` | list of notes (e.g. about files that are too large) |
 
-The `event` template has `{{.Time}}`, `{{.Timestamp}}`, `{{.ChatTitle}}`, `{{.ChatID}}` and `{{.Text}}` — the event text from the `events` section. The `events` templates have `{{.Actor}}` (who performed the action), `{{.User}}` (the first participant), `{{.Users}}` (all participants joined with the separators) and `{{.Count}}` (number of participants). `file_too_large` has `{{.Size}}` and `{{.Bytes}}`, `topic_title` has `{{.Title}}` and `{{.ChatID}}`, `debug.disconnected` has `{{.Reason}}`, `debug.session_expired` has `{{.Error}}`.
+**Variables of other templates:**
 
-Besides the standard text/template features (`if`, `else`, `range`, `eq`, `printf` and so on), the functions `upper`, `lower`, `trim`, `replace "old" "new" .Text`, `join ", " .Notes` and `formatTime "15:04" .Timestamp` are available.
+| Template | Variables |
+|---|---|
+| `event` | `{{.Time}}`, `{{.Timestamp}}`, `{{.ChatTitle}}`, `{{.ChatID}}`, `{{.Text}}` — event text from `events` |
+| `events` | `{{.Actor}}` — who performed the action, `{{.User}}` — the first member, `{{.Users}}` — all members joined with separators, `{{.Count}}` — number of members |
+| `file_too_large` | `{{.Size}}`, `{{.Bytes}}` |
+| `send_failed` | `{{.Error}}` |
+| `topic_title` | `{{.Title}}`, `{{.ChatID}}` |
+| `debug.disconnected` | `{{.Reason}}` |
+| `debug.session_expired` | `{{.Error}}` |
 
-Example of a compact format with the chat title and time without date:
+In addition to the standard text/template features (`if`, `else`, `range`, `eq`, `printf`, etc.), the functions `upper`, `lower`, `trim`, `replace "old" "new" .Text`, `join ", " .Notes` and `formatTime "15:04" .Timestamp` are available.
+
+An example of a compact format with the chat title and time without the date:
 
 ```yaml
 message_format:
@@ -535,19 +615,75 @@ message_format:
     {{.Text}}
 ```
 
-If a template contains a syntax error, the bot reports it at startup and does not start.
+If a template has a syntax error, the bot reports it at startup and does not start.
 
-### MAX session expiration
+## Media and Telegram limits
 
-If the MAX session is no longer valid (for example, you logged out of the account in the browser), the bot sends a message about it to the `TG_DEBUG_USER_ID` user once and keeps retrying authorization every `auth_retry_interval`. `MAX_TOKEN` and `MAX_DEVICE_ID` are re-read from the `.env` file before every attempt, so it is enough to put a new token there — there is no need to restart the bot. After a successful authorization you will receive a message that the session has been restored.
+### Saving media to disk
+
+By default (`save_media: false`) media from MAX is not saved to disk: photos, videos, files and audio are streamed from MAX to Telegram in small chunks, without loading the whole file into memory. If `save_media: true` is enabled, all media is first saved to `download_path` (`images/`, `videos/`, `files/`, `audio/`) and then sent to Telegram.
+
+In both modes RAM usage does not depend on the file size, so the bot can run even on devices with little memory, such as a router.
+
+### Download cleanup
+
+With `save_media: true` saved media is not deleted by default. To keep it from piling up on disk, enable automatic cleanup by file age, by the total folder size or by both:
+
+```yaml
+download_max_age: 168h
+download_max_size_mb: 1024
+download_cleanup_interval: 1h
+```
+
+Files downloaded less than 10 minutes ago are never deleted, so media that is being sent to Telegram right now is not removed.
+
+### Size limits
+
+The public Telegram Bot API does not allow bots to send files larger than **50 MB** and photos larger than **10 MB**. These limits are set in the bot settings:
+
+- photos larger than `photo_size_limit_mb` are sent as files;
+- media larger than `file_size_limit_mb` is not downloaded or sent, instead a note with the file size is added to the message, e.g. `[Файл слишком много весит (200.2МБ)]`.
+
+### Self-hosted Telegram Bot API
+
+With a self-hosted [Telegram Bot API](https://github.com/tdlib/telegram-bot-api) server running in `--local` mode, the bot can send files up to **2000 MB** and download files from Telegram without the 20 MB limit. Set the server address and increase the limit in the bot settings:
+
+```yaml
+bots:
+  - name: "main"
+    token: "${TG_TOKEN}"
+    api_url: "http://127.0.0.1:8081"
+    file_size_limit_mb: 2000
+```
+
+## Proxy
+
+**SOCKS5** proxies are supported. A proxy is set as one string in the `socks5://user:password@host:port` format, the username and password are optional. Special characters in the password must be encoded (e.g. `@` → `%40`).
+
+```yaml
+# Proxy for MAX: for all accounts at the top level or for a specific account
+proxy: "socks5://user:password@proxy.example.com:1080"
+
+bots:
+  - name: "main"
+    token: "${TG_TOKEN}"
+    # Proxy for Telegram
+    proxy: "socks5://proxy.example.com:1080"
+```
+
+Proxy passwords can also be kept in `.env`: `proxy: "socks5://user:${PROXY_PASSWORD}@proxy.example.com:1080"`.
+
+## MAX session expiration
+
+If a MAX session is no longer valid (e.g. you logged out of the account in the browser), the bot reports it once to `debug_user_id` and keeps retrying authorization every `auth_retry_interval`. Before every attempt the token and device ID of the account are re-read from the config and `.env`, so it is enough to put a new token there — no restart is needed. After a successful authorization you will receive a message that the session has been restored.
 
 ```yaml
 auth_retry_interval: 5m
 ```
 
-### MAX and browser versions
+## MAX and browser versions
 
-The bot introduces itself to MAX as the web client in Yandex Browser: the connection, headers and requests repeat a real browser. With `auto_update: true` (the default), on every start the bot gets the current MAX web client version from web.max.ru, the current Yandex Browser version from browser.yandex.ru and the Chromium version from the Google Version History API, and uses them instead of the values in the `user_agent` section. If the versions cannot be obtained, the values from the config are used.
+The bot introduces itself to MAX as the web client in Yandex Browser: the connection, headers and requests repeat a real browser. With `auto_update: true` (default) the bot gets the current MAX web client version from web.max.ru, the Yandex Browser version from browser.yandex.ru and the Chromium version from the Google Version History API at every start and uses them instead of the values in the `user_agent` section. Version requests go through the account's proxy. If the versions cannot be obtained, the values from the config are used.
 
 ```yaml
 user_agent:
@@ -565,75 +701,270 @@ user_agent:
   timezone: "Europe/Moscow"
 ```
 
-`User-Agent`, `sec-ch-ua` and `Accept-Language` are also added to all media requests, and additional headers for each media type are set in the `video_headers`, `audio_headers`, `photo_headers` and `file_headers` sections. Outdated default values from configs of previous versions are replaced with the current ones automatically.
+`User-Agent`, `sec-ch-ua` and `Accept-Language` are also added to all media requests, and additional headers for each media type are set in `video_headers`, `audio_headers`, `photo_headers` and `file_headers`. These sections are filled with working default values and usually do not need changes, outdated values from configs of previous versions are replaced with the current ones automatically.
 
-### Web client emulation
+## Web client emulation
 
-By default the bot sends to MAX only the requests needed to forward messages. If `client_emulation` is enabled, after every connection the bot additionally sends the same service requests as the browser does when opening web.max.ru (chat list, folders, stickers, reactions, stories, contact presence), and during history sync it "opens" chats the same way the web client does. This makes the bot even harder to distinguish from a real browser, but slightly increases traffic.
+By default the bot sends only the requests it needs to MAX. If `client_emulation` is enabled, after every connection the bot also sends the same service requests as the browser does when web.max.ru is opened (chat list, folders, stickers, reactions, stories, contact presence), and "opens" chats the same way as the web client does. This makes the bot even harder to distinguish from a real browser, but slightly increases traffic.
 
 ```yaml
 client_emulation: true
 ```
 
-### Reading messages
+## Logs
 
-By default the bot does not mark messages as read, so they stay unread in MAX until you open the chat. If `read_messages` is enabled, every message forwarded to Telegram is marked as read in MAX — the same way as if you had read it in the browser. The mark is sent after the `read_messages_delay` delay with a random part of up to a half of it added. Only messages from chats that have a route are marked.
+Logs are written to the console and to the `log.path` folder. Every line has a level, a module and an account:
 
-```yaml
-read_messages: true
-read_messages_delay: 2s
+```
+[07.12.2026 12:00:01] [INFO] [bridge] [main] Message 117743899460782012 sent to Telegram with TG ID 1532
 ```
 
-### Proxy configuration
-
-Only **SOCKS5** proxies are supported. The `username` and `password` fields are optional — only fill them in if your proxy requires authentication. Each block covers one connection: set `max: true` for MAX or `telegram: true` for Telegram.
-
 ```yaml
-proxy:
-  # Proxy for MAX
-  - max: false
-    host: "proxy.example.com"
-    port: 1080
-    username: "proxyuser"   # optional
-    password: "proxypass"   # optional
-
-  # Proxy for Telegram
-  - telegram: false
-    host: "proxy.example.com"
-    port: 1080
-    username: "proxyuser"   # optional
-    password: "proxypass"   # optional
+log:
+  path: "data/logs"
+  level: info
+  time_format: "02.01.2006 15:04:05"
+  modules:
+    protocol: info
+  console:
+    enabled: true
+    level: trace
+    format: text
+    color: true
+  file:
+    enabled: true
+    level: trace
+    format: text
+    max_size_mb: 50
+    max_files: 30
+    max_age: 0s
 ```
 
-To enable a proxy, change `false` to `true` in the relevant block.
+- `level` — minimal level of messages: `trace`, `debug`, `info`, `warn`, `error` or `off`.
+- `modules` — levels of separate modules, the rest of modules use `level`:
 
-The `user_agent`, `video_headers`, `audio_headers`, `photo_headers`, and `file_headers` sections are pre-filled with working defaults and generally do not need to be changed.
+| Module | What it logs |
+|---|---|
+| `app` | startup, updates, MAX and browser versions |
+| `max` | connection to MAX, reconnections, authorization |
+| `protocol` | all WebSocket frames in both directions (`trace` level) |
+| `telegram` | Telegram Bot API requests |
+| `bridge` | forwarding of messages in both directions |
+| `media` | downloading of media and download cleanup |
+
+- `console` and `file` — log outputs. Each one has its own level (e.g. only `info` to the console, but everything down to `debug` to the file) and format: `text` or `json` (one JSON object per line, handy for Loki, Grafana and similar systems).
+- `color` — colored levels in the console.
+- `max_size_mb` — a new file is started when the current one exceeds this size, `max_files` and `max_age` — how many and how old files are kept (0 — no limit).
+
+To see all WebSocket frames while debugging, set the `protocol` module to `trace`:
+
+```yaml
+log:
+  modules:
+    protocol: trace
+```
+
+## Database
+
+The SQLite database (`db_path`) stores:
+
+- **accounts** — the name and the MAX profile of every account;
+- **messages** — links between MAX and Telegram messages in both directions, including all parts of albums and voice messages, edit and deletion times;
+- **chats** — chat titles and automatically created routes;
+- **contacts** — names of MAX users, used when MAX temporarily does not respond.
+
+The database is shared by all accounts, the data of every account is stored separately, so the same MAX chat can be forwarded by different accounts independently.
+
+## Upgrading from 1.x
+
+> [!WARNING]
+> Version 2.0.0 changes the config format and the database schema. Version 2.0.0 will not start with the old files and will tell you to convert them.
+
+The [`TOOLS/migrate_1.5.0_to_2.0.0.py`](../../TOOLS/migrate_1.5.0_to_2.0.0.py) script converts them. It only needs Python 3 without additional libraries. The script:
+
+- moves the settings into the new format with the `main` account and the `main` bot, keeping all your values and comments;
+- moves the routes into the account and the proxies into the new format;
+- moves the messages into the new database schema (if there was only one route, the messages are linked to its chats right away);
+- fixes `TG_DEBUG_USER_ID` in `.env` if it is not a number;
+- makes copies of the files with the `.1.5.0.bak` suffix before changing them.
+
+1. Stop max2tg.
+2. Download the script to the program folder (next to the `data` folder) and run it:
+
+```bash
+python3 migrate_1.5.0_to_2.0.0.py
+```
+
+If the files are stored elsewhere or you want other names for the account and the bot:
+
+```bash
+python3 migrate_1.5.0_to_2.0.0.py --config data/config.yml --env data/.env --db data/database.db --account main --bot main
+```
+
+3. Check the new `data/config.yml` and start max2tg 2.0.0.
+
+For Docker, run the script on the host in the folder with `docker-compose.yml`, then run `docker compose pull` and `docker compose up -d`.
+
+## VPS / server (systemd)
+
+Running max2tg on a Linux server keeps it working 24/7.
+
+### 1. Upload the binary to the server
+
+```bash
+scp max2tg-linux-amd64 user@your-server:/opt/max2tg/max2tg-linux-amd64
+ssh user@your-server
+chmod +x /opt/max2tg/max2tg-linux-amd64
+```
+
+### 2. Run once to create the configuration files
+
+```bash
+cd /opt/max2tg
+./max2tg-linux-amd64
+```
+
+Then fill in `/opt/max2tg/data/.env` and `/opt/max2tg/data/config.yml` as described in [Initial setup](#initial-setup).
+
+### 3. Create a systemd service
+
+Create the file `/etc/systemd/system/max2tg.service`:
+
+```ini
+[Unit]
+Description=max2tg
+After=network.target
+
+[Service]
+Type=simple
+User=your_linux_user
+WorkingDirectory=/opt/max2tg
+ExecStart=/opt/max2tg/max2tg-linux-amd64
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### 4. Enable and start the service
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable max2tg
+sudo systemctl start max2tg
+```
+
+### Commands
+
+```bash
+# Check status
+sudo systemctl status max2tg
+
+# Stream logs in real time
+sudo journalctl -u max2tg -f
+
+# Restart after a config change
+sudo systemctl restart max2tg
+
+# Stop
+sudo systemctl stop max2tg
+```
+
+## Windows service
+
+To keep the bot running after the terminal is closed, register it as a Windows service with [NSSM](https://nssm.cc):
+
+```cmd
+nssm install max2tg C:\path\to\max2tg\max2tg-windows-amd64.exe
+nssm set max2tg AppDirectory C:\path\to\max2tg
+nssm start max2tg
+```
+
+## Docker
+
+A ready-made image is published to `ghcr.io/mochensky/max2tg` with every release (for `amd64` and `arm64`). All data — the config, `.env`, the database, logs and downloads — is stored in the `data/` folder next to `docker-compose.yml`.
+
+### 1. Download `docker-compose.yml`
+
+```bash
+mkdir max2tg && cd max2tg
+curl -O https://raw.githubusercontent.com/mochensky/max2tg/main/docker-compose.yml
+```
+
+### 2. Run once to create the configuration files
+
+```bash
+docker compose run --rm max2tg
+```
+
+`config.yml` and `.env` will appear in the `data/` folder. Fill them in as described in [Initial setup](#initial-setup).
+
+### 3. Start the container
+
+```bash
+docker compose up -d
+```
+
+The container restarts automatically on failure and after a server reboot.
+
+### Commands
+
+```bash
+# Stream logs in real time
+docker compose logs -f
+
+# Restart after a config change
+docker compose restart
+
+# Update to the latest version
+docker compose pull
+docker compose up -d
+
+# Stop
+docker compose down
+```
+
+### Building the image from source
+
+```bash
+docker build -t max2tg .
+```
+
+Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `docker-compose.yml`.
 
 ## Project structure
 
 ```
 ├── src/
-│   ├── client.go          — MAX client
-│   ├── cleanup.go         — download folder cleanup
-│   ├── config.go          — config loading and validation
-│   ├── connection.go      — WebSocket connection and reconnection
-│   ├── database.go        — SQLite: message ID mapping storage
-│   ├── enums.go           — constants and types
-│   ├── errors.go          — error types
-│   ├── format.go          — message templates
-│   ├── logger.go          — logging
-│   ├── models.go          — data structures
-│   ├── parser.go          — WebSocket API response parsing
-│   ├── protocol.go        — MAX binary protocol (MessagePack, LZ4)
-│   ├── proxy.go           — proxy support
-│   ├── request_builder.go — WebSocket request builder
-│   ├── safemap.go         — thread-safe maps
-│   ├── sender.go          — Telegram API requests
-│   ├── tzdata.go          — embedded timezone data
-│   ├── utils.go           — media file downloading
-│   ├── version.go         — version checking
-│   └── versions.go        — automatic update of MAX and browser versions
-├── Dockerfile             — Docker image build
-├── docker-compose.yml     — running via Docker Compose
-└── main.go                — entry point, event handlers
+│   ├── bridge.go           — forwarding of messages from MAX to Telegram
+│   ├── cleanup.go          — download folder cleanup
+│   ├── client.go           — MAX client
+│   ├── config.go           — config loading and validation, accounts and bots
+│   ├── connection.go       — WebSocket connection and reconnection
+│   ├── database.go         — SQLite: accounts, messages, chats and contacts
+│   ├── enums.go            — constants and types
+│   ├── errors.go           — error types
+│   ├── format.go           — message templates
+│   ├── logger.go           — logging
+│   ├── max_send.go         — sending and editing messages in MAX
+│   ├── max_upload.go       — uploading media to MAX
+│   ├── models.go           — data structures
+│   ├── parser.go           — parsing of WebSocket API responses
+│   ├── protocol.go         — MAX binary protocol (MessagePack, LZ4)
+│   ├── proxy.go            — proxy
+│   ├── request_builder.go  — building WebSocket requests
+│   ├── safemap.go          — thread-safe maps
+│   ├── sender.go           — Telegram Bot API requests
+│   ├── telegram_to_max.go  — sending messages from Telegram to MAX
+│   ├── telegram_updates.go — receiving messages from Telegram
+│   ├── tzdata.go           — embedded timezone data
+│   ├── utils.go            — downloading media from MAX
+│   ├── version.go          — update check
+│   └── versions.go         — automatic update of MAX and browser versions
+├── TOOLS/
+│   └── migrate_1.5.0_to_2.0.0.py — data migration from 1.5.0
+├── Dockerfile              — Docker image build
+├── docker-compose.yml      — running with Docker Compose
+└── main.go                 — entry point, starting accounts and bots
 ```
