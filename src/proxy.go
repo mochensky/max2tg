@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -108,20 +110,37 @@ func buildProxyURL(cfg *ProxyConfig) *url.URL {
 	return u
 }
 
-func GetMaxProxy(cfg *Config) *ProxyConfig {
-	for i := range cfg.Proxies {
-		if cfg.Proxies[i].ForMax {
-			return &cfg.Proxies[i]
-		}
+func ParseProxy(value string) (*ProxyConfig, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
 	}
-	return nil
+	if !strings.Contains(value, "://") {
+		value = "socks5://" + value
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proxy %q: %w", value, err)
+	}
+	if u.Scheme != "socks5" && u.Scheme != "socks5h" {
+		return nil, fmt.Errorf("unsupported proxy type %q, only socks5 is supported", u.Scheme)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid proxy address %q, expected socks5://user:password@host:port", u.Host)
+	}
+	cfg := &ProxyConfig{Host: u.Hostname(), Port: port}
+	if u.User != nil {
+		cfg.Username = u.User.Username()
+		cfg.Password, _ = u.User.Password()
+	}
+	return cfg, nil
+}
+
+func GetMaxProxy(cfg *Config) *ProxyConfig {
+	return cfg.MaxProxy
 }
 
 func GetTelegramProxy(cfg *Config) *ProxyConfig {
-	for i := range cfg.Proxies {
-		if cfg.Proxies[i].ForTelegram {
-			return &cfg.Proxies[i]
-		}
-	}
-	return nil
+	return cfg.TelegramProxy
 }

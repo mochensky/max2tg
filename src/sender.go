@@ -27,10 +27,6 @@ type TelegramSender struct {
 }
 
 func NewTelegramSender(botToken string, routes []ChatRoute, cfg *Config) *TelegramSender {
-	if cfg == nil {
-		cfg = DefaultConfig
-	}
-
 	log := cfg.Logger("telegram")
 	tgProxy := GetTelegramProxy(cfg)
 	httpClient, err := BuildHTTPClientWithProxy(tgProxy, 30*time.Second)

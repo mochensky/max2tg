@@ -607,7 +607,7 @@ func (c *Connection) disconnect() {
 }
 
 func (c *Connection) WaitForCredentials() {
-	c.log.Infof("Waiting %v before the next authorization attempt, update MAX_TOKEN in %s to restore the session", c.config.AuthRetryInterval, c.config.EnvPath)
+	c.log.Infof("Waiting %v before the next authorization attempt, update the token of the account in %s to restore the session", c.config.AuthRetryInterval, c.config.EnvPath)
 	time.Sleep(c.config.AuthRetryInterval)
 	if err := c.config.ReloadCredentials(); err != nil {
 		c.log.Errorf("Failed to reload credentials: %v", err)

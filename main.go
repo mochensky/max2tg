@@ -19,11 +19,12 @@ func main() {
 		configPath = os.Args[1]
 	}
 
-	cfg, err := src.LoadConfig(configPath)
+	app, err := src.LoadConfig(configPath)
 	if err != nil {
 		fmt.Printf("Failed to load config: %v\n", err)
 		os.Exit(1)
 	}
+	cfg := app.Global
 
 	if err := src.SetupLogger(cfg.Log, cfg.Timezone); err != nil {
 		fmt.Printf("Failed to setup logger: %v\n", err)
@@ -45,8 +46,6 @@ func main() {
 		appLog.Infof("Application is up to date (%s)", src.AppVersion)
 	}
 
-	src.UpdateClientVersions(cfg)
-
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
@@ -65,16 +64,22 @@ func main() {
 
 	src.StartDownloadCleanup(cfg)
 
-	accountID, err := db.Account(src.DefaultAccountName)
-	if err != nil {
-		appLog.Errorf("Failed to load account from database: %v", err)
-		return
-	}
+	appLog.Infof("Starting %d account(s)", len(app.Accounts))
 
-	bridge := src.NewBridge(cfg, db, accountID)
-	if err := bridge.Start(); err != nil {
-		appLog.Errorf("%v", err)
-		return
+	for _, account := range app.Accounts {
+		accountID, err := db.Account(account.Name)
+		if err != nil {
+			appLog.Errorf("Failed to load account %s from database: %v", account.Name, err)
+			continue
+		}
+
+		go func(account *src.Config, accountID int64) {
+			log := account.Logger("app")
+			src.UpdateClientVersions(account)
+			if err := src.NewBridge(account, db, accountID).Start(); err != nil {
+				log.Errorf("%v", err)
+			}
+		}(account, accountID)
 	}
 
 	select {}

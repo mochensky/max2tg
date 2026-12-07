@@ -125,12 +125,28 @@ type Chat struct {
 }
 
 type ProxyConfig struct {
-	ForMax      bool   `yaml:"max"`
-	ForTelegram bool   `yaml:"telegram"`
-	Host        string `yaml:"host"`
-	Port        int    `yaml:"port"`
-	Username    string `yaml:"username"`
-	Password    string `yaml:"password"`
+	Host     string
+	Port     int
+	Username string
+	Password string
+}
+
+type BotConfig struct {
+	Name             string `yaml:"name"`
+	Token            string `yaml:"token"`
+	APIURL           string `yaml:"api_url"`
+	FileSizeLimitMB  int    `yaml:"file_size_limit_mb"`
+	PhotoSizeLimitMB int    `yaml:"photo_size_limit_mb"`
+	Proxy            string `yaml:"proxy"`
+
+	ProxyConfig *ProxyConfig `yaml:"-"`
+}
+
+type AppConfig struct {
+	Path     string
+	Global   *Config
+	Bots     []*BotConfig
+	Accounts []*Config
 }
 
 type UserAgentConfig struct {
@@ -157,11 +173,19 @@ type ChatRoute struct {
 type Config struct {
 	Path string `yaml:"-"`
 
-	Token    string `yaml:"token"`
-	DeviceID string `yaml:"device_id"`
+	Name          string `yaml:"name"`
+	Token         string `yaml:"token"`
+	DeviceID      string `yaml:"device_id"`
+	Bot           string `yaml:"bot"`
+	Proxy         string `yaml:"proxy"`
+	TGDebugUserID int64  `yaml:"debug_user_id"`
 
-	TGToken       string `yaml:"tg_token"`
-	TGDebugUserID int64  `yaml:"tg_debug_user_id"`
+	TGToken              string       `yaml:"-"`
+	TelegramAPIURL       string       `yaml:"-"`
+	TelegramFileLimitMB  int          `yaml:"-"`
+	TelegramPhotoLimitMB int          `yaml:"-"`
+	MaxProxy             *ProxyConfig `yaml:"-"`
+	TelegramProxy        *ProxyConfig `yaml:"-"`
 
 	Log LogConfig `yaml:"log"`
 
@@ -178,10 +202,6 @@ type Config struct {
 	SyncHistoryDepth     int    `yaml:"sync_history_depth"`
 	SaveDeleted          bool   `yaml:"save_deleted"`
 	TruncateLongMessages bool   `yaml:"truncate_long_messages"`
-
-	TelegramAPIURL       string `yaml:"telegram_api_url"`
-	TelegramFileLimitMB  int    `yaml:"telegram_file_size_limit_mb"`
-	TelegramPhotoLimitMB int    `yaml:"telegram_photo_size_limit_mb"`
 
 	AutoTopicsChatID int64       `yaml:"auto_topics_chat_id"`
 	ChatRoutes       []ChatRoute `yaml:"chats"`
@@ -202,7 +222,6 @@ type Config struct {
 	MessageFormat *MessageFormatConfig `yaml:"message_format"`
 	Formatter     *Formatter           `yaml:"-"`
 
-	Proxies      []ProxyConfig    `yaml:"proxy"`
 	UserAgent    *UserAgentConfig `yaml:"user_agent"`
 	VideoHeaders string           `yaml:"video_headers"`
 	AudioHeaders string           `yaml:"audio_headers"`
@@ -211,7 +230,7 @@ type Config struct {
 }
 
 func (c *Config) Logger(module string) *Logger {
-	return NewLogger(module)
+	return NewLogger(module).WithAccount(c.Name)
 }
 
 func (c *Config) GetTelegramFileSizeLimit() int64 {

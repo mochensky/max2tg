@@ -22,19 +22,18 @@ const (
 )
 
 var (
-	appEntryPattern       = regexp.MustCompile(`_app/immutable/entry/app\.[\w-]+\.js`)
-	rootNodePattern       = regexp.MustCompile(`nodes/0\.[\w-]+\.js`)
-	maxAppVersionPattern  = regexp.MustCompile("`wss://[\\w.-]+/websocket`,[\\w$]+=`(\\d+(?:\\.\\d+){1,3})`")
-	scriptImportPattern   = regexp.MustCompile(`"(\.{1,2}/[\w./-]+\.js)"`)
-	yandexVersionPattern  = regexp.MustCompile(`/browser/yandex/(\d+)_(\d+)_(\d+)_(\d+)`)
-	chromeMajorPattern    = regexp.MustCompile(`Chrome/\d+\.0\.0\.0`)
-	yandexUAPattern       = regexp.MustCompile(`YaBrowser/[\d.]+`)
-	chromiumBrandPattern  = regexp.MustCompile(`"Chromium";v="\d+"`)
-	greaseBrandPattern    = regexp.MustCompile(`"Not[^"]*Brand";v="\d+"`)
-	yandexBrandPattern    = regexp.MustCompile(`"YaBrowser";v="[\d.]+"`)
-	greaseCharacters      = []string{" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"}
-	greaseBrandVersions   = []string{"8", "99", "24"}
-	versionCheckUserAgent = DefaultUserAgent
+	appEntryPattern      = regexp.MustCompile(`_app/immutable/entry/app\.[\w-]+\.js`)
+	rootNodePattern      = regexp.MustCompile(`nodes/0\.[\w-]+\.js`)
+	maxAppVersionPattern = regexp.MustCompile("`wss://[\\w.-]+/websocket`,[\\w$]+=`(\\d+(?:\\.\\d+){1,3})`")
+	scriptImportPattern  = regexp.MustCompile(`"(\.{1,2}/[\w./-]+\.js)"`)
+	yandexVersionPattern = regexp.MustCompile(`/browser/yandex/(\d+)_(\d+)_(\d+)_(\d+)`)
+	chromeMajorPattern   = regexp.MustCompile(`Chrome/\d+\.0\.0\.0`)
+	yandexUAPattern      = regexp.MustCompile(`YaBrowser/[\d.]+`)
+	chromiumBrandPattern = regexp.MustCompile(`"Chromium";v="\d+"`)
+	greaseBrandPattern   = regexp.MustCompile(`"Not[^"]*Brand";v="\d+"`)
+	yandexBrandPattern   = regexp.MustCompile(`"YaBrowser";v="[\d.]+"`)
+	greaseCharacters     = []string{" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"}
+	greaseBrandVersions  = []string{"8", "99", "24"}
 )
 
 func UpdateClientVersions(cfg *Config) {
@@ -49,9 +48,9 @@ func UpdateClientVersions(cfg *Config) {
 		log.Warnf("Failed to configure proxy for version check: %v", err)
 		client = &http.Client{Timeout: versionCheckTimeout}
 	}
-	versionCheckUserAgent = ua.UserAgent
+	checker := versionChecker{client: client, userAgent: ua.UserAgent}
 
-	if version, err := fetchMaxAppVersion(client); err != nil {
+	if version, err := checker.fetchMaxAppVersion(); err != nil {
 		log.Warnf("Failed to get the current MAX version, using %s from config: %v", ua.AppVersion, err)
 	} else if version != ua.AppVersion {
 		log.Infof("MAX version updated: %s -> %s", ua.AppVersion, version)
@@ -62,12 +61,12 @@ func UpdateClientVersions(cfg *Config) {
 		return
 	}
 
-	yandexVersion, err := fetchYandexVersion(client)
+	yandexVersion, err := checker.fetchYandexVersion()
 	if err != nil {
 		log.Warnf("Failed to get the current Yandex Browser version: %v", err)
 		return
 	}
-	chromeMajor, err := fetchChromeMajor(client)
+	chromeMajor, err := checker.fetchChromeMajor()
 	if err != nil {
 		log.Warnf("Failed to get the current Chromium version: %v", err)
 		return
@@ -103,13 +102,19 @@ func greaseBrand(major int) string {
 		greaseBrandVersions[major%len(greaseBrandVersions)])
 }
 
-func fetchText(client *http.Client, url string, follow bool) (*http.Response, string, error) {
+type versionChecker struct {
+	client    *http.Client
+	userAgent string
+}
+
+func (v versionChecker) fetchText(url string, follow bool) (*http.Response, string, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	req.Header.Set("User-Agent", versionCheckUserAgent)
+	req.Header.Set("User-Agent", v.userAgent)
 
+	client := v.client
 	if !follow {
 		noRedirect := *client
 		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -135,8 +140,8 @@ func fetchText(client *http.Client, url string, follow bool) (*http.Response, st
 	return resp, string(body), nil
 }
 
-func fetchMaxAppVersion(client *http.Client) (string, error) {
-	_, page, err := fetchText(client, maxWebURL, true)
+func (v versionChecker) fetchMaxAppVersion() (string, error) {
+	_, page, err := v.fetchText(maxWebURL, true)
 	if err != nil {
 		return "", err
 	}
@@ -145,7 +150,7 @@ func fetchMaxAppVersion(client *http.Client) (string, error) {
 		return "", fmt.Errorf("application entry not found")
 	}
 
-	_, app, err := fetchText(client, maxWebURL+entry, true)
+	_, app, err := v.fetchText(maxWebURL+entry, true)
 	if err != nil {
 		return "", err
 	}
@@ -154,10 +159,10 @@ func fetchMaxAppVersion(client *http.Client) (string, error) {
 		return "", fmt.Errorf("root node not found")
 	}
 
-	return findMaxAppVersion(client, maxWebURL+"_app/immutable/"+node)
+	return v.findMaxAppVersion(maxWebURL + "_app/immutable/" + node)
 }
 
-func findMaxAppVersion(client *http.Client, rootURL string) (string, error) {
+func (v versionChecker) findMaxAppVersion(rootURL string) (string, error) {
 	queue := []string{rootURL}
 	visited := map[string]struct{}{rootURL: {}}
 
@@ -165,7 +170,7 @@ func findMaxAppVersion(client *http.Client, rootURL string) (string, error) {
 		scriptURL := queue[0]
 		queue = queue[1:]
 
-		_, script, err := fetchText(client, scriptURL, true)
+		_, script, err := v.fetchText(scriptURL, true)
 		if err != nil {
 			return "", err
 		}
@@ -193,8 +198,8 @@ func findMaxAppVersion(client *http.Client, rootURL string) (string, error) {
 	return "", fmt.Errorf("version not found")
 }
 
-func fetchYandexVersion(client *http.Client) (string, error) {
-	resp, _, err := fetchText(client, yandexDownloadURL, false)
+func (v versionChecker) fetchYandexVersion() (string, error) {
+	resp, _, err := v.fetchText(yandexDownloadURL, false)
 	if err != nil {
 		return "", err
 	}
@@ -205,8 +210,8 @@ func fetchYandexVersion(client *http.Client) (string, error) {
 	return strings.Join(match[1:], "."), nil
 }
 
-func fetchChromeMajor(client *http.Client) (int, error) {
-	_, body, err := fetchText(client, chromeVersionsURL, true)
+func (v versionChecker) fetchChromeMajor() (int, error) {
+	_, body, err := v.fetchText(chromeVersionsURL, true)
 	if err != nil {
 		return 0, err
 	}

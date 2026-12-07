@@ -258,13 +258,17 @@ func (c *Client) Start() error {
 		return nil
 	}
 
+	delay := defaultReconnectDelay
 	for {
 		err := c.Connect()
 		if err == nil {
 			break
 		}
 		if !IsAuthenticationError(err) {
-			return err
+			c.log.Warnf("Failed to connect: %v, retrying in %v", err, delay)
+			time.Sleep(delay)
+			delay = min(delay*2, maxReconnectDelay)
+			continue
 		}
 		c.log.Errorf("Authentication failed: %v", err)
 		c.ReportAuthenticationFailure(err)
