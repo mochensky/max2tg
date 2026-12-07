@@ -617,10 +617,15 @@ func upgradeValue(key string, value *string, fallback string) {
 		return
 	}
 	if isLegacyDefault(key, *value) {
-		fmt.Printf("Outdated default value of %s in config was replaced with the current default\n", key)
+		if !reportedUpgrades[key] {
+			reportedUpgrades[key] = true
+			fmt.Printf("Outdated default value of %s in config was replaced with the current default\n", key)
+		}
 		*value = fallback
 	}
 }
+
+var reportedUpgrades = map[string]bool{}
 
 func applyUserAgentDefaults(cfg *Config) {
 	if cfg.UserAgent == nil {
