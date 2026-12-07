@@ -113,6 +113,23 @@ func (s *TelegramSender) GetRoutes() []ChatRoute {
 	return append([]ChatRoute{}, s.routes...)
 }
 
+func (s *TelegramSender) AddRoutes(routes []ChatRoute) {
+	s.routesMu.Lock()
+	defer s.routesMu.Unlock()
+	for _, route := range routes {
+		exists := false
+		for _, current := range s.routes {
+			if current.MaxChatID == route.MaxChatID {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			s.routes = append(s.routes, route)
+		}
+	}
+}
+
 func (s *TelegramSender) CreateAutoRoute(maxChatID int, title string) (*ChatRoute, error) {
 	s.autoRouteMu.Lock()
 	defer s.autoRouteMu.Unlock()
@@ -140,12 +157,6 @@ func (s *TelegramSender) CreateAutoRoute(maxChatID int, title string) (*ChatRout
 	s.routesMu.Lock()
 	s.routes = append(s.routes, route)
 	s.routesMu.Unlock()
-
-	if err := AppendChatRoute(s.config.Path, route, title); err != nil {
-		s.log.Errorf("Failed to save route for MAX chat %d to config: %v", maxChatID, err)
-	} else {
-		s.log.Infof("Route for MAX chat %d saved to config", maxChatID)
-	}
 
 	return &route, nil
 }
@@ -304,7 +315,7 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 			payload["message_thread_id"] = route.TelegramTopicID
 		}
 		if replyToMessageID != nil {
-			payload["reply_to_message_id"] = *replyToMessageID
+			payload["reply_parameters"] = replyParameters(*replyToMessageID)
 		}
 
 		jsonData, err := json.Marshal(payload)
@@ -396,7 +407,7 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 				writer.WriteField("parse_mode", "HTML")
 			}
 			if replyToMessageID != nil {
-				writer.WriteField("reply_to_message_id", fmt.Sprintf("%d", *replyToMessageID))
+				writeReplyParameters(writer, *replyToMessageID)
 			}
 
 			media := []map[string]string{}
@@ -513,7 +524,7 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 				writer.WriteField("parse_mode", "HTML")
 			}
 			if replyToMessageID != nil {
-				writer.WriteField("reply_to_message_id", fmt.Sprintf("%d", *replyToMessageID))
+				writeReplyParameters(writer, *replyToMessageID)
 			}
 
 			return writeMediaPart(writer, fieldName, file)
@@ -589,7 +600,7 @@ func (s *TelegramSender) SendVoice(file *MediaFile, maxChatID int, replyToMessag
 				writer.WriteField("message_thread_id", fmt.Sprintf("%d", route.TelegramTopicID))
 			}
 			if replyToMessageID != nil {
-				writer.WriteField("reply_to_message_id", fmt.Sprintf("%d", *replyToMessageID))
+				writeReplyParameters(writer, *replyToMessageID)
 			}
 			if duration > 0 {
 				writer.WriteField("duration", fmt.Sprintf("%d", duration/1000))
@@ -662,6 +673,18 @@ func (s *TelegramSender) postMultipart(url string, build func(writer *multipart.
 	return resp, err
 }
 
+func replyParameters(messageID int) map[string]interface{} {
+	return map[string]interface{}{
+		"message_id":                  messageID,
+		"allow_sending_without_reply": true,
+	}
+}
+
+func writeReplyParameters(writer *multipart.Writer, messageID int) {
+	data, _ := json.Marshal(replyParameters(messageID))
+	writer.WriteField("reply_parameters", string(data))
+}
+
 func writeMediaPart(writer *multipart.Writer, fieldName string, file *MediaFile) error {
 	part, err := writer.CreateFormFile(fieldName, file.Name)
 	if err != nil {
@@ -693,12 +716,7 @@ func (s *TelegramSender) getMediaType(file *MediaFile) string {
 	}
 }
 
-func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID int) error {
-	route := s.FindRoute(maxChatID)
-	if route == nil {
-		return fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
-	}
-
+func (s *TelegramSender) EditMessageText(chatID int64, messageID int, text string) error {
 	processedText, shouldSend := s.checkLength(text, false)
 	if !shouldSend {
 		return fmt.Errorf("message too long and truncation disabled")
@@ -717,7 +735,7 @@ func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID i
 		url := s.apiURL("editMessageText")
 
 		payload := map[string]interface{}{
-			"chat_id":    route.TelegramChatID,
+			"chat_id":    chatID,
 			"message_id": messageID,
 			"text":       text,
 			"parse_mode": "HTML",
@@ -772,12 +790,7 @@ func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID i
 	return fmt.Errorf("failed to edit message after %d attempts: %w", s.maxRetries, lastErr)
 }
 
-func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxChatID int) error {
-	route := s.FindRoute(maxChatID)
-	if route == nil {
-		return fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
-	}
-
+func (s *TelegramSender) EditMessageCaption(chatID int64, messageID int, caption string) error {
 	if caption != "" {
 		processedCaption, shouldSend := s.checkLength(caption, true)
 		if !shouldSend {
@@ -798,7 +811,7 @@ func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxCh
 		url := s.apiURL("editMessageCaption")
 
 		payload := map[string]interface{}{
-			"chat_id":    route.TelegramChatID,
+			"chat_id":    chatID,
 			"message_id": messageID,
 			"caption":    caption,
 			"parse_mode": "HTML",
@@ -853,12 +866,7 @@ func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxCh
 	return fmt.Errorf("failed to edit message caption after %d attempts: %w", s.maxRetries, lastErr)
 }
 
-func (s *TelegramSender) DeleteMessage(messageID int, maxChatID int) error {
-	route := s.FindRoute(maxChatID)
-	if route == nil {
-		return fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
-	}
-
+func (s *TelegramSender) DeleteMessage(chatID int64, messageID int) error {
 	var lastErr error
 
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
@@ -871,7 +879,7 @@ func (s *TelegramSender) DeleteMessage(messageID int, maxChatID int) error {
 		url := s.apiURL("deleteMessage")
 
 		payload := map[string]interface{}{
-			"chat_id":    route.TelegramChatID,
+			"chat_id":    chatID,
 			"message_id": messageID,
 		}
 
