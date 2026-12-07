@@ -56,6 +56,8 @@ type Connection struct {
 	stopCh              chan struct{}
 	stopOnce            sync.Once
 	writeMu             sync.Mutex
+	log                 *Logger
+	protocolLog         *Logger
 
 	mu sync.RWMutex
 }
@@ -69,6 +71,8 @@ func NewConnection(config *Config, client ClientHandler) *Connection {
 		responseFutures: make(map[int]chan WebSocketPayload),
 		currentDelay:    defaultReconnectDelay,
 		maxBackoffDelay: maxReconnectDelay,
+		log:             config.Logger("max"),
+		protocolLog:     config.Logger("protocol"),
 	}
 }
 
@@ -112,7 +116,7 @@ func (c *Connection) Connect() error {
 		if err != nil {
 			return fmt.Errorf("failed to build SOCKS5 dialer for MAX: %w", err)
 		}
-		Logf("Connecting to WebSocket via SOCKS5 proxy %s:%d", maxProxy.Host, maxProxy.Port)
+		c.log.Infof("Connecting to WebSocket via SOCKS5 proxy %s:%d", maxProxy.Host, maxProxy.Port)
 		dialer.NetDial = socks5Dialer.Dial
 	}
 
@@ -139,7 +143,7 @@ func (c *Connection) Connect() error {
 
 	c.startPing(c.stopCh)
 
-	Logf("Connected to WebSocket")
+	c.log.Infof("Connected to WebSocket")
 	return nil
 }
 
@@ -202,7 +206,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 		defer ticker.Stop()
 		defer func() {
 			if r := recover(); r != nil {
-				Logf("PANIC in ping goroutine: %v", r)
+				c.log.Errorf("PANIC in ping goroutine: %v", r)
 			}
 		}()
 		for {
@@ -219,7 +223,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 				c.mu.RUnlock()
 
 				if time.Since(lastPong) > c.config.PingTimeout {
-					Logf("Ping timeout: server did not respond for %v, initiating reconnect", time.Since(lastPong).Round(time.Second))
+					c.log.Warnf("Ping timeout: server did not respond for %v, initiating reconnect", time.Since(lastPong).Round(time.Second))
 					c.connected.Store(false)
 					if c.conn != nil {
 						c.conn.Close()
@@ -229,7 +233,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 				}
 
 				if err := c.send(c.requestBuilder.Ping()); err != nil {
-					Logf("Ping failed: %v", err)
+					c.log.Warnf("Ping failed: %v", err)
 					return
 				}
 			}
@@ -241,7 +245,7 @@ func (c *Connection) receiveMessages(conn *websocket.Conn, stopCh <-chan struct{
 	defer c.closeStopCh()
 	defer func() {
 		if r := recover(); r != nil {
-			Logf("PANIC in receiveMessages: %v", r)
+			c.log.Errorf("PANIC in receiveMessages: %v", r)
 			if c.connected.Swap(false) {
 				go c.HandleReconnect(fmt.Sprintf("panic in receiveMessages: %v", r))
 			}
@@ -252,28 +256,27 @@ func (c *Connection) receiveMessages(conn *websocket.Conn, stopCh <-chan struct{
 		messageType, message, err := conn.ReadMessage()
 		if err != nil {
 			if c.connected.Swap(false) {
-				Logf("WebSocket read error: %v", err)
+				c.log.Warnf("WebSocket read error: %v", err)
 				go c.HandleReconnect("WebSocket connection closed")
 			}
 			return
 		}
 
 		if messageType != websocket.BinaryMessage {
-			Logf("Ignoring non-binary WebSocket message (type %d)", messageType)
+			c.log.Debugf("Ignoring non-binary WebSocket message (type %d)", messageType)
 			continue
 		}
 
 		payload, err := decodeFrame(message)
 		if err != nil {
-			Logf("Failed to parse message: %v", err)
+			c.log.Warnf("Failed to parse message: %v", err)
 			continue
 		}
 
-		logged := formatPayloadForLog(payload)
-		Logf("↓ %s", logged)
-
-		if c.client != nil {
-			for _, handler := range c.client.GetFromWebSocketHandlers() {
+		if c.protocolLog.Enabled(LevelTrace) || len(c.clientFromHandlers()) > 0 {
+			logged := formatPayloadForLog(payload)
+			c.protocolLog.Tracef("↓ %s", logged)
+			for _, handler := range c.clientFromHandlers() {
 				handler(logged)
 			}
 		}
@@ -311,7 +314,7 @@ func (c *Connection) receiveMessages(conn *websocket.Conn, stopCh <-chan struct{
 		case <-stopCh:
 			return
 		default:
-			Logf("Message queue full, dropping message")
+			c.log.Warnf("Message queue full, dropping message")
 		}
 	}
 }
@@ -338,7 +341,7 @@ func (c *Connection) acknowledge(payload WebSocketPayload, seq int) {
 	}
 
 	if err := c.send(ack); err != nil {
-		Logf("Failed to acknowledge opcode %d: %v", opcode, err)
+		c.log.Warnf("Failed to acknowledge opcode %d: %v", opcode, err)
 	}
 }
 
@@ -356,11 +359,10 @@ func (c *Connection) send(payload WebSocketPayload) error {
 		return err
 	}
 
-	logged := formatPayloadForLog(payload)
-	Logf("↑ %s", logged)
-
-	if c.client != nil {
-		for _, handler := range c.client.GetToWebSocketHandlers() {
+	if c.protocolLog.Enabled(LevelTrace) || len(c.clientToHandlers()) > 0 {
+		logged := formatPayloadForLog(payload)
+		c.protocolLog.Tracef("↑ %s", logged)
+		for _, handler := range c.clientToHandlers() {
 			handler(logged)
 		}
 	}
@@ -374,11 +376,25 @@ func (c *Connection) send(payload WebSocketPayload) error {
 	}
 
 	if cmd == CmdRequest && seq >= maxSeq {
-		Logf("Request sequence limit reached, reopening the connection")
+		c.log.Infof("Request sequence limit reached, reopening the connection")
 		c.conn.Close()
 	}
 
 	return nil
+}
+
+func (c *Connection) clientFromHandlers() []func(string) {
+	if c.client == nil {
+		return nil
+	}
+	return c.client.GetFromWebSocketHandlers()
+}
+
+func (c *Connection) clientToHandlers() []func(string) {
+	if c.client == nil {
+		return nil
+	}
+	return c.client.GetToWebSocketHandlers()
 }
 
 func formatPayloadForLog(payload WebSocketPayload) string {
@@ -489,7 +505,7 @@ func (c *Connection) HandleReconnect(reason string) {
 	}
 
 	if c.performingReconnect {
-		Logf("Reconnect already in progress, skipping duplicate call")
+		c.log.Debugf("Reconnect already in progress, skipping duplicate call")
 		c.reconnectLock.Unlock()
 		return
 	}
@@ -514,7 +530,7 @@ func (c *Connection) HandleReconnect(reason string) {
 	}
 
 	c.reconnectAttempts++
-	Logf("Reconnect attempt #%d due to: %s", c.reconnectAttempts, reason)
+	c.log.Infof("Reconnect attempt #%d due to: %s", c.reconnectAttempts, reason)
 
 	delay := c.currentDelay
 	if c.currentDelay < c.maxBackoffDelay {
@@ -535,7 +551,7 @@ func (c *Connection) HandleReconnect(reason string) {
 
 	for {
 		if err := c.Connect(); err != nil {
-			Logf("Reconnect failed: %v, retrying...", err)
+			c.log.Warnf("Reconnect failed: %v, retrying...", err)
 			retryDelay := time.Duration(float64(c.currentDelay) * 1.5)
 			time.Sleep(retryDelay)
 			continue
@@ -544,7 +560,7 @@ func (c *Connection) HandleReconnect(reason string) {
 		if c.client != nil {
 			response, err := c.Authenticate(authChatsCount)
 			if err != nil {
-				Logf("Authentication after reconnect failed: %v", err)
+				c.log.Warnf("Authentication after reconnect failed: %v", err)
 				c.disconnect()
 				if IsAuthenticationError(err) {
 					c.client.ReportAuthenticationFailure(err)
@@ -591,10 +607,10 @@ func (c *Connection) disconnect() {
 }
 
 func (c *Connection) WaitForCredentials() {
-	Logf("Waiting %v before the next authorization attempt, update MAX_TOKEN in %s to restore the session", c.config.AuthRetryInterval, c.config.EnvPath)
+	c.log.Infof("Waiting %v before the next authorization attempt, update MAX_TOKEN in %s to restore the session", c.config.AuthRetryInterval, c.config.EnvPath)
 	time.Sleep(c.config.AuthRetryInterval)
 	if err := c.config.ReloadCredentials(); err != nil {
-		Logf("Failed to reload credentials: %v", err)
+		c.log.Errorf("Failed to reload credentials: %v", err)
 	}
 }
 

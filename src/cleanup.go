@@ -21,12 +21,12 @@ func StartDownloadCleanup(cfg *Config) {
 		return
 	}
 
-	Logf("Download cleanup enabled (max age: %v, max size: %d MB, interval: %v)", cfg.DownloadMaxAge, cfg.DownloadMaxSizeMB, cfg.DownloadCleanupInterval)
+	mediaLog.Infof("Download cleanup enabled (max age: %v, max size: %d MB, interval: %v)", cfg.DownloadMaxAge, cfg.DownloadMaxSizeMB, cfg.DownloadCleanupInterval)
 
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				Logf("PANIC in download cleanup: %v", r)
+				mediaLog.Errorf("PANIC in download cleanup: %v", r)
 			}
 		}()
 
@@ -57,7 +57,7 @@ func CleanupDownloads(cfg *Config) {
 		return nil
 	})
 	if err != nil {
-		Logf("Failed to scan download directory: %v", err)
+		mediaLog.Warnf("Failed to scan download directory: %v", err)
 		return
 	}
 
@@ -83,7 +83,7 @@ func CleanupDownloads(cfg *Config) {
 		}
 
 		if err := os.Remove(file.path); err != nil {
-			Logf("Failed to remove downloaded file %s: %v", file.path, err)
+			mediaLog.Warnf("Failed to remove downloaded file %s: %v", file.path, err)
 			continue
 		}
 
@@ -93,6 +93,6 @@ func CleanupDownloads(cfg *Config) {
 	}
 
 	if removedCount > 0 {
-		Logf("Download cleanup: removed %d files (%.2f MB), current size: %.2f MB", removedCount, float64(removedSize)/1024/1024, float64(totalSize)/1024/1024)
+		mediaLog.Infof("Download cleanup: removed %d files (%.2f MB), current size: %.2f MB", removedCount, float64(removedSize)/1024/1024, float64(totalSize)/1024/1024)
 	}
 }

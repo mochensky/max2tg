@@ -227,7 +227,7 @@ func valueOrDefault(value, fallback string) string {
 func (f *Formatter) render(t *template.Template, data interface{}) string {
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
-		Logf("Failed to render message_format.%s template: %v", t.Name(), err)
+		formatLog.Errorf("Failed to render message_format.%s template: %v", t.Name(), err)
 		return ""
 	}
 	return buf.String()

@@ -33,6 +33,8 @@ type Client struct {
 	openChatID  int
 	hasOpenChat bool
 
+	log *Logger
+
 	mu       sync.RWMutex
 	running  bool
 	stopping bool
@@ -57,6 +59,7 @@ func NewClient(config *Config) *Client {
 		connectedHandlers:       []func(){},
 		fromWebSocketHandlers:   []func(string){},
 		toWebSocketHandlers:     []func(string){},
+		log:                     config.Logger("max"),
 	}
 }
 
@@ -263,7 +266,7 @@ func (c *Client) Start() error {
 		if !IsAuthenticationError(err) {
 			return err
 		}
-		Logf("Authentication failed: %v", err)
+		c.log.Errorf("Authentication failed: %v", err)
 		c.ReportAuthenticationFailure(err)
 		c.connection.WaitForCredentials()
 	}
@@ -284,7 +287,7 @@ func (c *Client) Start() error {
 func (c *Client) runEventLoop() {
 	defer func() {
 		if r := recover(); r != nil {
-			Logf("PANIC in runEventLoop: %v", r)
+			c.log.Errorf("PANIC in runEventLoop: %v", r)
 		}
 	}()
 	wasConnected := true
@@ -315,7 +318,7 @@ func (c *Client) runEventLoop() {
 func (c *Client) handleMessage(messageData map[string]interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
-			Logf("PANIC in handleMessage: %v", r)
+			c.log.Errorf("PANIC in handleMessage: %v", r)
 		}
 	}()
 	payload, ok := messageData["payload"].(map[string]interface{})
@@ -612,10 +615,10 @@ func (c *Client) EmulateWebClient() {
 		requests = append(requests, rb.GetStoriesPreviews(owners), rb.GetPresence(contactIDs))
 	}
 
-	Logf("Client emulation: sending %d service requests", len(requests))
+	c.log.Debugf("Client emulation: sending %d service requests", len(requests))
 	for _, request := range requests {
 		if err := c.connection.send(request); err != nil {
-			Logf("Client emulation request failed: %v", err)
+			c.log.Warnf("Client emulation request failed: %v", err)
 			return
 		}
 		time.Sleep(time.Duration(5+rand.Intn(40)) * time.Millisecond)
@@ -636,12 +639,12 @@ func (c *Client) OpenChat(chatID int) {
 
 	if hadPrevious && previous != chatID {
 		if err := c.UnsubscribeFromChat(previous); err != nil {
-			Logf("Failed to unsubscribe from chat %d: %v", previous, err)
+			c.log.Warnf("Failed to unsubscribe from chat %d: %v", previous, err)
 		}
 	}
 	if !hadPrevious || previous != chatID {
 		if err := c.SubscribeToChat(chatID); err != nil {
-			Logf("Failed to subscribe to chat %d: %v", chatID, err)
+			c.log.Warnf("Failed to subscribe to chat %d: %v", chatID, err)
 		}
 	}
 }
@@ -672,7 +675,7 @@ func (c *Client) MarkAsRead(message Message) {
 		}
 		request := c.connection.GetRequestBuilder().ReadMessage(message.ChatID, message.ID, GetMessageTime(message))
 		if _, err := c.connection.sendAndReceive(request, 10*time.Second); err != nil {
-			Logf("Failed to mark message %d as read: %v", message.ID, err)
+			c.log.Warnf("Failed to mark message %d as read: %v", message.ID, err)
 		}
 	}()
 }

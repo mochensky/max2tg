@@ -23,6 +23,7 @@ type TelegramSender struct {
 	uploadClient   *http.Client
 	routesMu       sync.RWMutex
 	autoRouteMu    sync.Mutex
+	log            *Logger
 }
 
 func NewTelegramSender(botToken string, routes []ChatRoute, cfg *Config) *TelegramSender {
@@ -30,14 +31,15 @@ func NewTelegramSender(botToken string, routes []ChatRoute, cfg *Config) *Telegr
 		cfg = DefaultConfig
 	}
 
+	log := cfg.Logger("telegram")
 	tgProxy := GetTelegramProxy(cfg)
 	httpClient, err := BuildHTTPClientWithProxy(tgProxy, 30*time.Second)
 	if err != nil {
-		Logf("Warning: failed to configure Telegram proxy, using direct connection: %v", err)
+		log.Warnf("Failed to configure Telegram proxy, using direct connection: %v", err)
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if tgProxy != nil {
-		Logf("Telegram HTTP client configured with SOCKS5 proxy %s:%d", tgProxy.Host, tgProxy.Port)
+		log.Infof("Telegram HTTP client configured with SOCKS5 proxy %s:%d", tgProxy.Host, tgProxy.Port)
 	}
 
 	uploadTimeout := mediaTimeout(cfg.GetTelegramFileSizeLimit())
@@ -54,6 +56,7 @@ func NewTelegramSender(botToken string, routes []ChatRoute, cfg *Config) *Telegr
 		config:         cfg,
 		httpClient:     httpClient,
 		uploadClient:   uploadClient,
+		log:            log,
 	}
 }
 
@@ -82,6 +85,10 @@ func isRateLimitError(body string) (*RateLimitError, bool) {
 		return &RateLimitError{RetryAfter: retryAfter + 1}, true
 	}
 	return nil, false
+}
+
+func (s *TelegramSender) checkLength(text string, isCaption bool) (string, bool) {
+	return CheckAndHandleMessageLength(s.log, text, isCaption, s.config.TruncateLongMessages)
 }
 
 func (s *TelegramSender) apiURL(method string) string {
@@ -135,9 +142,9 @@ func (s *TelegramSender) CreateAutoRoute(maxChatID int, title string) (*ChatRout
 	s.routesMu.Unlock()
 
 	if err := AppendChatRoute(s.config.Path, route, title); err != nil {
-		Logf("Failed to save route for MAX chat %d to config: %v", maxChatID, err)
+		s.log.Errorf("Failed to save route for MAX chat %d to config: %v", maxChatID, err)
 	} else {
-		Logf("Route for MAX chat %d saved to config", maxChatID)
+		s.log.Infof("Route for MAX chat %d saved to config", maxChatID)
 	}
 
 	return &route, nil
@@ -167,7 +174,7 @@ func (s *TelegramSender) CreateForumTopic(chatID int64, name string) (int, error
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying CreateForumTopic (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying CreateForumTopic (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -182,7 +189,7 @@ func (s *TelegramSender) CreateForumTopic(chatID int64, name string) (int, error
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -216,7 +223,7 @@ func (s *TelegramSender) CreateForumTopic(chatID int64, name string) (int, error
 			continue
 		}
 
-		Logf("Created forum topic '%s' with ID %d in chat %d", name, result.Result.MessageThreadID, chatID)
+		s.log.Infof("Created forum topic '%s' with ID %d in chat %d", name, result.Result.MessageThreadID, chatID)
 		return result.Result.MessageThreadID, nil
 	}
 
@@ -236,7 +243,7 @@ func (s *TelegramSender) CheckAutoTopicsChat() {
 
 	resp, err := s.httpClient.Post(s.apiURL("getChat"), "application/json", bytes.NewReader(jsonData))
 	if err != nil {
-		Logf("Failed to check auto topics chat %d: %v", chatID, err)
+		s.log.Warnf("Failed to check auto topics chat %d: %v", chatID, err)
 		return
 	}
 	defer resp.Body.Close()
@@ -252,16 +259,16 @@ func (s *TelegramSender) CheckAutoTopicsChat() {
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil || !result.OK {
-		Logf("Warning: auto topics chat %d is not available: %s", chatID, string(body))
+		s.log.Warnf("Auto topics chat %d is not available: %s", chatID, string(body))
 		return
 	}
 
 	if !result.Result.IsForum {
-		Logf("Warning: topics are not enabled in auto topics chat %d (%s), new topics cannot be created", chatID, result.Result.Title)
+		s.log.Warnf("Topics are not enabled in auto topics chat %d (%s), new topics cannot be created", chatID, result.Result.Title)
 		return
 	}
 
-	Logf("Auto topics enabled in chat %d (%s)", chatID, result.Result.Title)
+	s.log.Infof("Auto topics enabled in chat %d (%s)", chatID, result.Result.Title)
 }
 
 func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageID *int) (int, error) {
@@ -270,7 +277,7 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 		return 0, fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
 	}
 
-	processedText, shouldSend := CheckAndHandleMessageLength(text, false, s.config.TruncateLongMessages)
+	processedText, shouldSend := s.checkLength(text, false)
 	if !shouldSend {
 		return 0, fmt.Errorf("message too long and truncation disabled")
 	}
@@ -281,7 +288,7 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying SendMessage (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying SendMessage (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -316,7 +323,7 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -346,7 +353,7 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 			continue
 		}
 
-		Logf("Message sent in %v", time.Since(startTime))
+		s.log.Debugf("Message sent in %v", time.Since(startTime))
 		return result.Result.MessageID, nil
 	}
 
@@ -360,7 +367,7 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 	}
 
 	if caption != "" {
-		processedCaption, shouldSend := CheckAndHandleMessageLength(caption, true, s.config.TruncateLongMessages)
+		processedCaption, shouldSend := s.checkLength(caption, true)
 		if !shouldSend {
 			return nil, fmt.Errorf("caption too long and truncation disabled")
 		}
@@ -372,7 +379,7 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying SendMediaGroup (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying SendMediaGroup (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -425,7 +432,7 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -460,7 +467,7 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 			messageIDs[i] = r.MessageID
 		}
 
-		Logf("Media group sent in %v", time.Since(startTime))
+		s.log.Debugf("Media group sent in %v", time.Since(startTime))
 		return messageIDs, nil
 	}
 
@@ -474,7 +481,7 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 	}
 
 	if caption != "" {
-		processedCaption, shouldSend := CheckAndHandleMessageLength(caption, true, s.config.TruncateLongMessages)
+		processedCaption, shouldSend := s.checkLength(caption, true)
 		if !shouldSend {
 			return 0, fmt.Errorf("caption too long and truncation disabled")
 		}
@@ -486,7 +493,7 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying SendAudio (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying SendAudio (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -521,7 +528,7 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -551,7 +558,7 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 			continue
 		}
 
-		Logf("Audio sent in %v", time.Since(startTime))
+		s.log.Debugf("Audio sent in %v", time.Since(startTime))
 		return result.Result.MessageID, nil
 	}
 
@@ -569,7 +576,7 @@ func (s *TelegramSender) SendVoice(file *MediaFile, maxChatID int, replyToMessag
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying SendVoice (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying SendVoice (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -600,7 +607,7 @@ func (s *TelegramSender) SendVoice(file *MediaFile, maxChatID int, replyToMessag
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -630,7 +637,7 @@ func (s *TelegramSender) SendVoice(file *MediaFile, maxChatID int, replyToMessag
 			continue
 		}
 
-		Logf("Voice sent in %v", time.Since(startTime))
+		s.log.Debugf("Voice sent in %v", time.Since(startTime))
 		return result.Result.MessageID, nil
 	}
 
@@ -692,7 +699,7 @@ func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID i
 		return fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
 	}
 
-	processedText, shouldSend := CheckAndHandleMessageLength(text, false, s.config.TruncateLongMessages)
+	processedText, shouldSend := s.checkLength(text, false)
 	if !shouldSend {
 		return fmt.Errorf("message too long and truncation disabled")
 	}
@@ -703,7 +710,7 @@ func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID i
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying EditMessageText (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying EditMessageText (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -732,7 +739,7 @@ func (s *TelegramSender) EditMessageText(messageID int, text string, maxChatID i
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -772,7 +779,7 @@ func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxCh
 	}
 
 	if caption != "" {
-		processedCaption, shouldSend := CheckAndHandleMessageLength(caption, true, s.config.TruncateLongMessages)
+		processedCaption, shouldSend := s.checkLength(caption, true)
 		if !shouldSend {
 			return fmt.Errorf("caption too long and truncation disabled")
 		}
@@ -784,7 +791,7 @@ func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxCh
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying EditMessageCaption (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying EditMessageCaption (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -813,7 +820,7 @@ func (s *TelegramSender) EditMessageCaption(messageID int, caption string, maxCh
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue
@@ -857,7 +864,7 @@ func (s *TelegramSender) DeleteMessage(messageID int, maxChatID int) error {
 	for attempt := 0; attempt < s.maxRetries; attempt++ {
 		if attempt > 0 {
 			retryDelay := s.baseRetryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying DeleteMessage (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
+			s.log.Warnf("Retrying DeleteMessage (attempt %d/%d) after %v: %v", attempt+1, s.maxRetries, retryDelay, lastErr)
 			time.Sleep(retryDelay)
 		}
 
@@ -884,7 +891,7 @@ func (s *TelegramSender) DeleteMessage(messageID int, maxChatID int) error {
 
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if rateLimitErr, ok := isRateLimitError(string(body)); ok {
-				Logf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
+				s.log.Warnf("Rate limited by Telegram, waiting %d seconds", rateLimitErr.RetryAfter)
 				time.Sleep(time.Duration(rateLimitErr.RetryAfter) * time.Second)
 				lastErr = rateLimitErr
 				continue

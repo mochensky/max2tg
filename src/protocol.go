@@ -388,7 +388,7 @@ func decodeFrame(frame []byte) (WebSocketPayload, error) {
 	}
 
 	if frame[0] != protocolVersion {
-		Logf("Unexpected protocol version %d for opcode %d", frame[0], result["opcode"])
+		protocolLog.Warnf("Unexpected protocol version %d for opcode %d", frame[0], result["opcode"])
 	}
 
 	length := int(frame[7])<<16 | int(frame[8])<<8 | int(frame[9])

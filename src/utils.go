@@ -83,12 +83,13 @@ type mediaSource struct {
 	sizeLimit int64
 	userAgent *UserAgentConfig
 	proxyCfg  *ProxyConfig
+	log       *Logger
 }
 
 func (s mediaSource) client() *http.Client {
 	client, err := BuildHTTPClientWithProxy(s.proxyCfg, mediaTimeout(s.sizeLimit))
 	if err != nil {
-		Logf("Failed to configure proxy for %s download %d: %v", s.kind, s.id, err)
+		s.log.Warnf("Failed to configure proxy for %s download %d: %v", s.kind, s.id, err)
 		client = &http.Client{Timeout: mediaTimeout(s.sizeLimit)}
 	}
 	return client
@@ -160,7 +161,7 @@ func fetchMedia(source mediaSource, maxRetries int, retryDelay time.Duration, sa
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		if attempt > 0 {
 			delay := retryDelay * time.Duration(1<<uint(attempt-1))
-			Logf("Retrying %s download %d (attempt %d/%d) after %v: %v", source.kind, source.id, attempt+1, maxRetries, delay, lastErr)
+			source.log.Warnf("Retrying %s download %d (attempt %d/%d) after %v: %v", source.kind, source.id, attempt+1, maxRetries, delay, lastErr)
 			time.Sleep(delay)
 		}
 
@@ -177,13 +178,13 @@ func fetchMedia(source mediaSource, maxRetries int, retryDelay time.Duration, sa
 
 		if size > source.sizeLimit {
 			resp.Body.Close()
-			Logf("The %s %d is too large for Telegram (%d bytes), skipping", source.kind, source.id, size)
+			source.log.Warnf("The %s %d is too large for Telegram (%d bytes), skipping", source.kind, source.id, size)
 			return &MediaFile{Name: name, Size: size, TooLarge: true}
 		}
 
 		if !saveMedia {
 			resp.Body.Close()
-			Logf("The %s %d will be sent to Telegram without saving to disk (%d bytes)", source.kind, source.id, size)
+			source.log.Debugf("The %s %d will be sent to Telegram without saving to disk (%d bytes)", source.kind, source.id, size)
 			return &MediaFile{Name: name, Size: size, stream: source.open}
 		}
 
@@ -208,16 +209,16 @@ func fetchMedia(source mediaSource, maxRetries int, retryDelay time.Duration, sa
 			rest, _ := io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			size = written + rest
-			Logf("The %s %d is too large for Telegram (%d bytes), skipping", source.kind, source.id, size)
+			source.log.Warnf("The %s %d is too large for Telegram (%d bytes), skipping", source.kind, source.id, size)
 			return &MediaFile{Name: name, Size: size, TooLarge: true}
 		}
 		resp.Body.Close()
 
-		Logf("The %s %d downloaded: %s", source.kind, source.id, source.filePath)
+		source.log.Debugf("The %s %d downloaded: %s", source.kind, source.id, source.filePath)
 		return &MediaFile{Name: name, Size: written, path: source.filePath}
 	}
 
-	Logf("Failed to download %s %d after %d attempts: %v", source.kind, source.id, maxRetries, lastErr)
+	source.log.Errorf("Failed to download %s %d after %d attempts: %v", source.kind, source.id, maxRetries, lastErr)
 	return nil
 }
 
@@ -231,6 +232,7 @@ func newMediaSource(cfg *Config, kind string, id int, url, headers, filePath str
 		sizeLimit: cfg.GetTelegramFileSizeLimit(),
 		userAgent: cfg.UserAgent,
 		proxyCfg:  GetMaxProxy(cfg),
+		log:       cfg.Logger("media"),
 	}
 }
 
@@ -365,11 +367,11 @@ func closeOpenTags(text string) string {
 	return result
 }
 
-func CheckAndHandleMessageLength(text string, isCaption bool, truncate bool) (string, bool) {
+func CheckAndHandleMessageLength(log *Logger, text string, isCaption bool, truncate bool) (string, bool) {
 	if truncate {
 		newText, wasTruncated := TruncateMessage(text, isCaption)
 		if wasTruncated {
-			Logf("Message was truncated to fit Telegram limits")
+			log.Warnf("Message was truncated to fit Telegram limits")
 		}
 		return newText, true
 	}
@@ -381,7 +383,7 @@ func CheckAndHandleMessageLength(text string, isCaption bool, truncate bool) (st
 
 	visibleLen := CountVisibleCharacters(text)
 	if visibleLen > maxLen {
-		Logf("Message is too long (%d chars, max %d). Skipping send.", visibleLen, maxLen)
+		log.Warnf("Message is too long (%d chars, max %d). Skipping send.", visibleLen, maxLen)
 		return text, false
 	}
 

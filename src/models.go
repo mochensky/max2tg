@@ -163,9 +163,10 @@ type Config struct {
 	TGToken       string `yaml:"tg_token"`
 	TGDebugUserID int64  `yaml:"tg_debug_user_id"`
 
+	Log LogConfig `yaml:"log"`
+
 	EnvPath      string `yaml:"env_path"`
 	DBPath       string `yaml:"db_path"`
-	LogPath      string `yaml:"log_path"`
 	DownloadPath string `yaml:"download_path"`
 	SaveMedia    bool   `yaml:"save_media"`
 
@@ -207,6 +208,10 @@ type Config struct {
 	AudioHeaders string           `yaml:"audio_headers"`
 	PhotoHeaders string           `yaml:"photo_headers"`
 	FileHeaders  string           `yaml:"file_headers"`
+}
+
+func (c *Config) Logger(module string) *Logger {
+	return NewLogger(module)
 }
 
 func (c *Config) GetTelegramFileSizeLimit() int64 {

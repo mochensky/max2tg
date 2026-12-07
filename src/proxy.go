@@ -30,8 +30,6 @@ func BuildSOCKS5Dialer(cfg *ProxyConfig) (proxy.Dialer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create SOCKS5 dialer for %s: %w", addr, err)
 	}
-
-	Logf("SOCKS5 proxy configured: %s", addr)
 	return dialer, nil
 }
 

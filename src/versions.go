@@ -42,18 +42,19 @@ func UpdateClientVersions(cfg *Config) {
 	if ua == nil || !ua.AutoUpdateEnabled() {
 		return
 	}
+	log := cfg.Logger("app")
 
 	client, err := BuildHTTPClientWithProxy(GetMaxProxy(cfg), versionCheckTimeout)
 	if err != nil {
-		Logf("Failed to configure proxy for version check: %v", err)
+		log.Warnf("Failed to configure proxy for version check: %v", err)
 		client = &http.Client{Timeout: versionCheckTimeout}
 	}
 	versionCheckUserAgent = ua.UserAgent
 
 	if version, err := fetchMaxAppVersion(client); err != nil {
-		Logf("Failed to get the current MAX version, using %s from config: %v", ua.AppVersion, err)
+		log.Warnf("Failed to get the current MAX version, using %s from config: %v", ua.AppVersion, err)
 	} else if version != ua.AppVersion {
-		Logf("MAX version updated: %s -> %s", ua.AppVersion, version)
+		log.Infof("MAX version updated: %s -> %s", ua.AppVersion, version)
 		ua.AppVersion = version
 	}
 
@@ -63,12 +64,12 @@ func UpdateClientVersions(cfg *Config) {
 
 	yandexVersion, err := fetchYandexVersion(client)
 	if err != nil {
-		Logf("Failed to get the current Yandex Browser version: %v", err)
+		log.Warnf("Failed to get the current Yandex Browser version: %v", err)
 		return
 	}
 	chromeMajor, err := fetchChromeMajor(client)
 	if err != nil {
-		Logf("Failed to get the current Chromium version: %v", err)
+		log.Warnf("Failed to get the current Chromium version: %v", err)
 		return
 	}
 	chromeMajor -= yandexChromiumLag
@@ -79,7 +80,7 @@ func UpdateClientVersions(cfg *Config) {
 		return
 	}
 
-	Logf("Yandex Browser version updated: %s -> %s", ua.UserAgent, userAgent)
+	log.Infof("Yandex Browser version updated: %s -> %s", ua.UserAgent, userAgent)
 	ua.UserAgent = userAgent
 	ua.DeviceName = deviceNameFromUserAgent(userAgent)
 	if ua.SecChUA != "" {

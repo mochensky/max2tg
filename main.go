@@ -150,6 +150,11 @@ func HandleControlMessage(cfg *src.Config, message src.Message, userNames *src.S
 	return f.Event(src.NewEventData(f, src.GetMessageTime(message), message.ChatID, text, chatTitle))
 }
 
+var (
+	appLog    = src.NewLogger("app")
+	bridgeLog = src.NewLogger("bridge")
+)
+
 var processingMessages sync.Map
 
 var chatTitles = src.NewSafeIntMap()
@@ -280,7 +285,7 @@ func (m *mediaSet) add(cfg *src.Config, list *[]*src.MediaFile, media *src.Media
 func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSender, message src.Message, userNames *src.SafeMap, channelNames *src.SafeIntMap, cfg *src.Config) {
 	defer func() {
 		if r := recover(); r != nil {
-			src.Logf("PANIC in ProcessMessage (msgID=%d, chatID=%d): %v", message.ID, message.ChatID, r)
+			bridgeLog.Errorf("PANIC in ProcessMessage (msgID=%d, chatID=%d): %v", message.ID, message.ChatID, r)
 		}
 	}()
 
@@ -290,27 +295,27 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 			return
 		}
 		title := resolveChatTitle(client, userNames, message)
-		src.Logf("No route for MAX chat %d (%s), creating a new topic", message.ChatID, title)
+		bridgeLog.Infof("No route for MAX chat %d (%s), creating a new topic", message.ChatID, title)
 		if _, err := sender.CreateAutoRoute(message.ChatID, title); err != nil {
-			src.Logf("Failed to create topic for MAX chat %d: %v", message.ChatID, err)
+			bridgeLog.Errorf("Failed to create topic for MAX chat %d: %v", message.ChatID, err)
 			return
 		}
 	}
 
 	if _, busy := processingMessages.LoadOrStore(message.ID, struct{}{}); busy {
-		src.Logf("Message %d is already being processed, skipping duplicate", message.ID)
+		bridgeLog.Debugf("Message %d is already being processed, skipping duplicate", message.ID)
 		return
 	}
 	defer processingMessages.Delete(message.ID)
 
-	src.Logf("Processing message %d from chat %d (sender %d)", message.ID, message.ChatID, message.SenderID)
+	bridgeLog.Debugf("Processing message %d from chat %d (sender %d)", message.ID, message.ChatID, message.SenderID)
 
 	existing, _ := db.GetMessageByMaxID(int64(message.ID))
 	if existing != nil {
 		return
 	}
 
-	src.Logf("Resolving sender contact for message %d", message.ID)
+	bridgeLog.Debugf("Resolving sender contact for message %d", message.ID)
 	resolveContact(client, userNames, message.SenderID)
 
 	if message.ForwardedMessage != nil && message.ForwardedMessage.SenderID != nil {
@@ -369,7 +374,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 					userNames.Set(key, fullName)
 				}
 			} else {
-				src.Logf("Failed to fetch contacts for control message: %v", err)
+				bridgeLog.Warnf("Failed to fetch contacts for control message: %v", err)
 			}
 		}
 	}
@@ -379,12 +384,12 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 	if controlOutput := HandleControlMessage(cfg, message, userNames, chatTitle); controlOutput != "" {
 		tgMsgID, err := sender.SendMessage(controlOutput, message.ChatID, nil)
 		if err != nil {
-			src.Logf("Failed to send control message to Telegram: %v", err)
+			bridgeLog.Errorf("Failed to send control message to Telegram: %v", err)
 			return
 		}
 		ts := src.GetMessageTime(message)
 		db.AddMessage(int64(message.ID), int64(tgMsgID), int64(message.SenderID), ts, 0)
-		src.Logf("Control message %d saved with TG ID %d", message.ID, tgMsgID)
+		bridgeLog.Infof("Control message %d saved with TG ID %d", message.ID, tgMsgID)
 		client.MarkAsRead(message)
 		return
 	}
@@ -426,13 +431,13 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 	hasAudio := len(audios) > 0
 	hasAudioFiles := len(audioFiles) > 0
 
-	src.Logf("Sending message %d to Telegram (hasMedia=%v, audioCount=%d, audioFileCount=%d)", message.ID, hasMediaFiles, len(audios), len(audioFiles))
+	bridgeLog.Debugf("Sending message %d to Telegram (hasMedia=%v, audioCount=%d, audioFileCount=%d)", message.ID, hasMediaFiles, len(audios), len(audioFiles))
 
 	if !hasMediaFiles && !hasAudio && !hasAudioFiles {
 		var err error
 		tgMsgID, err = sender.SendMessage(output, message.ChatID, replyToMsgID)
 		if err != nil {
-			src.Logf("Failed to send message to Telegram: %v", err)
+			bridgeLog.Errorf("Failed to send message to Telegram: %v", err)
 			return
 		}
 	} else {
@@ -444,7 +449,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 			}
 			mediaGroupIDs, err := sender.SendMediaGroup(allFiles, caption, message.ChatID, replyToMsgID)
 			if err != nil {
-				src.Logf("Failed to send media group to Telegram: %v", err)
+				bridgeLog.Errorf("Failed to send media group to Telegram: %v", err)
 				return
 			}
 			if len(mediaGroupIDs) > 0 {
@@ -460,7 +465,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 				}
 				audioMsgID, err := sender.SendAudio(audioFile, caption, message.ChatID, replyToMsgID)
 				if err != nil {
-					src.Logf("Failed to send audio file to Telegram: %v", err)
+					bridgeLog.Errorf("Failed to send audio file to Telegram: %v", err)
 				} else if tgMsgID == 0 {
 					tgMsgID = audioMsgID
 				}
@@ -475,7 +480,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 				}
 				_, err := sender.SendVoice(audio, message.ChatID, replyToMsgID, dur)
 				if err != nil {
-					src.Logf("Failed to send voice to Telegram: %v", err)
+					bridgeLog.Errorf("Failed to send voice to Telegram: %v", err)
 				}
 			}
 		}
@@ -483,7 +488,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 		if hasAudio || (hasAudioFiles && hasMediaFiles) {
 			textMsgID, err := sender.SendMessage(output, message.ChatID, nil)
 			if err != nil {
-				src.Logf("Failed to send audio caption message to Telegram: %v", err)
+				bridgeLog.Errorf("Failed to send audio caption message to Telegram: %v", err)
 			} else if tgMsgID == 0 {
 				tgMsgID = textMsgID
 			}
@@ -492,7 +497,7 @@ func ProcessMessage(client *src.Client, db *src.Database, sender *src.TelegramSe
 
 	ts := src.GetMessageTime(message)
 	db.AddMessage(int64(message.ID), int64(tgMsgID), int64(message.SenderID), ts, 0)
-	src.Logf("Message %d sent to Telegram with TG ID %d", message.ID, tgMsgID)
+	bridgeLog.Infof("Message %d sent to Telegram with TG ID %d", message.ID, tgMsgID)
 	client.MarkAsRead(message)
 }
 
@@ -504,7 +509,7 @@ func HandleEditedMessage(client *src.Client, db *src.Database, sender *src.Teleg
 
 	existing, err := db.GetMessageByMaxID(int64(message.ID))
 	if err != nil || existing == nil {
-		src.Logf("Edited message %d not found in database", message.ID)
+		bridgeLog.Debugf("Edited message %d not found in database", message.ID)
 		return
 	}
 
@@ -519,7 +524,7 @@ func HandleEditedMessage(client *src.Client, db *src.Database, sender *src.Teleg
 
 	tgMsgID := int(safeInt64(existing, "tg_message_id"))
 	if tgMsgID == 0 {
-		src.Logf("Edited message %d has no valid tg_message_id in database, skipping", message.ID)
+		bridgeLog.Warnf("Edited message %d has no valid tg_message_id in database, skipping", message.ID)
 		return
 	}
 
@@ -537,9 +542,9 @@ func HandleEditedMessage(client *src.Client, db *src.Database, sender *src.Teleg
 		err = sender.EditMessageText(tgMsgID, output, message.ChatID)
 	}
 	if err != nil {
-		src.Logf("Failed to edit message %d in Telegram: %v", message.ID, err)
+		bridgeLog.Errorf("Failed to edit message %d in Telegram: %v", message.ID, err)
 	} else {
-		src.Logf("Message %d edited in Telegram", message.ID)
+		bridgeLog.Infof("Message %d edited in Telegram", message.ID)
 		editTime := src.GetMessageTime(message)
 		if message.UpdateTime != nil {
 			editTime = *message.UpdateTime
@@ -558,23 +563,23 @@ func HandleDeletedMessage(client *src.Client, db *src.Database, sender *src.Tele
 
 	existing, err := db.GetMessageByMaxID(int64(message.ID))
 	if err != nil || existing == nil {
-		src.Logf("Deleted message %d not found in database", message.ID)
+		bridgeLog.Debugf("Deleted message %d not found in database", message.ID)
 		return
 	}
 
 	tgMsgID := int(safeInt64(existing, "tg_message_id"))
 	if tgMsgID == 0 {
-		src.Logf("Deleted message %d has no valid tg_message_id in database, skipping", message.ID)
+		bridgeLog.Warnf("Deleted message %d has no valid tg_message_id in database, skipping", message.ID)
 		return
 	}
 
 	if !cfg.SaveDeleted {
 		err = sender.DeleteMessage(tgMsgID, message.ChatID)
 		if err != nil {
-			src.Logf("Failed to delete message %d in Telegram: %v", message.ID, err)
+			bridgeLog.Errorf("Failed to delete message %d in Telegram: %v", message.ID, err)
 		} else {
 			db.DeleteMessageByMaxID(int64(message.ID))
-			src.Logf("Message %d deleted from Telegram and database", message.ID)
+			bridgeLog.Infof("Message %d deleted from Telegram and database", message.ID)
 		}
 		return
 	}
@@ -611,19 +616,19 @@ func HandleDeletedMessage(client *src.Client, db *src.Database, sender *src.Tele
 	}
 
 	if err != nil {
-		src.Logf("Failed to edit deleted message %d in Telegram: %v", message.ID, err)
+		bridgeLog.Errorf("Failed to edit deleted message %d in Telegram: %v", message.ID, err)
 	} else {
-		src.Logf("Message %d marked as deleted (edited with marker)", message.ID)
+		bridgeLog.Infof("Message %d marked as deleted (edited with marker)", message.ID)
 	}
 }
 
 func SyncChatHistory(client *src.Client, db *src.Database, sender *src.TelegramSender, userNames *src.SafeMap, channelNames *src.SafeIntMap, cfg *src.Config, chatID int) {
-	src.Logf("Starting chat history synchronization for chat %d...", chatID)
+	bridgeLog.Infof("Starting chat history synchronization for chat %d...", chatID)
 
 	client.OpenChat(chatID)
 	messages, err := client.GetMessages(chatID, cfg.SyncHistoryDepth, 0, nil)
 	if err != nil {
-		src.Logf("Failed to get chat history: %v", err)
+		bridgeLog.Errorf("Failed to get chat history: %v", err)
 		return
 	}
 
@@ -634,7 +639,7 @@ func SyncChatHistory(client *src.Client, db *src.Database, sender *src.TelegramS
 
 		existing, _ := db.GetMessageByMaxID(int64(msg.ID))
 		if existing == nil {
-			src.Logf("Found historical message %d, sending to Telegram", msg.ID)
+			bridgeLog.Infof("Found historical message %d, sending to Telegram", msg.ID)
 			ProcessMessage(client, db, sender, msg, userNames, channelNames, cfg)
 		} else {
 			if msg.Status == src.MessageStatusEDITED {
@@ -644,14 +649,14 @@ func SyncChatHistory(client *src.Client, db *src.Database, sender *src.TelegramS
 				}
 				storedEditTime := safeInt64(existing, "edited_at")
 				if updateTime > storedEditTime {
-					src.Logf("Message %d was edited, updating in Telegram", msg.ID)
+					bridgeLog.Infof("Message %d was edited, updating in Telegram", msg.ID)
 					HandleEditedMessage(client, db, sender, msg, userNames, channelNames, cfg)
 				}
 			}
 		}
 	}
 
-	src.Logf("Chat history synchronization completed.")
+	bridgeLog.Infof("Chat history synchronization completed.")
 }
 
 func main() {
@@ -666,24 +671,24 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := src.SetupLogger(cfg.LogPath, cfg.Timezone); err != nil {
+	if err := src.SetupLogger(cfg.Log, cfg.Timezone); err != nil {
 		fmt.Printf("Failed to setup logger: %v\n", err)
 		os.Exit(1)
 	}
 	defer src.CloseLogger()
 
-	src.Logf("Starting %s...", src.GetVersionInfo())
+	appLog.Infof("Starting %s...", src.GetVersionInfo())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	latestVersion, updateAvailable, err := src.CheckForUpdates(ctx)
 	cancel()
 
 	if err != nil {
-		src.Logf("Failed to check for updates: %v", err)
+		appLog.Warnf("Failed to check for updates: %v", err)
 	} else if updateAvailable {
-		src.Logf("New version available: %s (current: %s). Download: https://github.com/mochensky/max2tg/releases/latest", latestVersion, src.AppVersion)
+		appLog.Infof("New version available: %s (current: %s). Download: https://github.com/mochensky/max2tg/releases/latest", latestVersion, src.AppVersion)
 	} else {
-		src.Logf("Application is up to date (%s)", src.AppVersion)
+		appLog.Infof("Application is up to date (%s)", src.AppVersion)
 	}
 
 	src.UpdateClientVersions(cfg)
@@ -693,13 +698,13 @@ func main() {
 
 	go func() {
 		<-stop
-		src.Logf("Stopped!")
+		appLog.Infof("Stopped!")
 		os.Exit(0)
 	}()
 
 	db, err := src.NewDatabase(cfg.DBPath)
 	if err != nil {
-		src.Logf("Failed to initialize database: %v", err)
+		appLog.Errorf("Failed to initialize database: %v", err)
 		return
 	}
 	defer db.Close()
@@ -731,28 +736,28 @@ func main() {
 			return
 		}
 		if err := telegramSender.SendDebugMessage(text, cfg.TGDebugUserID); err != nil {
-			src.Logf("Failed to send debug message: %v", err)
+			appLog.Warnf("Failed to send debug message: %v", err)
 		}
 	}
 
 	client.OnDisconnected(func(reason string) {
-		src.Logf("Disconnected: %s", reason)
+		appLog.Warnf("Disconnected: %s", reason)
 		client.ResetOpenChat()
 		sendDebug(cfg.Formatter.Disconnected(reason))
 	})
 
 	client.OnAuthenticationFailure(func(err error) {
-		src.Logf("MAX session is no longer valid: %v", err)
+		appLog.Errorf("MAX session is no longer valid: %v", err)
 		sendDebug(cfg.Formatter.SessionExpired(err))
 	})
 
 	client.OnAuthenticationRestored(func() {
-		src.Logf("MAX session restored")
+		appLog.Infof("MAX session restored")
 		sendDebug(cfg.Formatter.SessionRestored())
 	})
 
 	client.OnAfterReconnect(func() {
-		src.Logf("Reconnected!")
+		appLog.Infof("Reconnected!")
 		sendDebug(cfg.Formatter.Reconnected())
 		client.EmulateWebClient()
 		for _, route := range telegramSender.GetRoutes() {
@@ -761,23 +766,23 @@ func main() {
 	})
 
 	if err := client.Start(); err != nil {
-		src.Logf("Failed to start client: %v", err)
+		appLog.Errorf("Failed to start client: %v", err)
 		return
 	}
 
 	me := client.GetMe()
 	if me == nil {
-		src.Logf("Failed to get client info")
+		appLog.Errorf("Failed to get client info")
 		return
 	}
-	src.Logf("Connected as %s (ID: %d)", me.FirstName, me.ID)
+	appLog.Infof("Connected as %s (ID: %d)", me.FirstName, me.ID)
 
 	client.EmulateWebClient()
 
 	for _, route := range cfg.ChatRoutes {
 		targetChat := client.GetChat(route.MaxChatID)
 		if targetChat == nil {
-			src.Logf("Chat %d not found", route.MaxChatID)
+			appLog.Warnf("Chat %d not found", route.MaxChatID)
 			continue
 		}
 

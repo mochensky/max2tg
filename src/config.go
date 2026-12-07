@@ -15,10 +15,17 @@ const (
 	AppName    = "max2tg"
 	AppVersion = "1.5.0"
 
-	DefaultEnvPath      = "data/.env"
-	DefaultDBPath       = "data/database.db"
-	DefaultLogPath      = "data/logs"
-	DefaultDownloadPath = "data/downloads"
+	DefaultEnvPath = "data/.env"
+	DefaultDBPath  = "data/database.db"
+	DefaultLogPath = "data/logs"
+
+	DefaultLogLevel      = "info"
+	DefaultLogTimeFormat = "02.01.2006 15:04:05"
+	DefaultLogFormat     = "text"
+	DefaultLogMaxSizeMB  = 50
+	DefaultLogMaxFiles   = 30
+	DefaultLogMaxAge     = 0 * time.Second
+	DefaultDownloadPath  = "data/downloads"
 
 	DefaultSaveMedia = false
 
@@ -146,7 +153,6 @@ var DefaultConfig = &Config{
 
 	EnvPath:                 DefaultEnvPath,
 	DBPath:                  DefaultDBPath,
-	LogPath:                 DefaultLogPath,
 	DownloadPath:            DefaultDownloadPath,
 	SaveMedia:               DefaultSaveMedia,
 	TelegramAPIURL:          DefaultTelegramAPIURL,
@@ -394,11 +400,11 @@ func (c *Config) ReloadCredentials() error {
 	}
 	if token := strings.TrimSpace(values["MAX_TOKEN"]); token != "" && token != c.Token {
 		c.Token = token
-		Logf("MAX_TOKEN was updated from %s", c.EnvPath)
+		c.Logger("max").Infof("MAX_TOKEN was updated from %s", c.EnvPath)
 	}
 	if deviceID := strings.TrimSpace(values["MAX_DEVICE_ID"]); deviceID != "" && deviceID != c.DeviceID {
 		c.DeviceID = deviceID
-		Logf("MAX_DEVICE_ID was updated from %s", c.EnvPath)
+		c.Logger("max").Infof("MAX_DEVICE_ID was updated from %s", c.EnvPath)
 	}
 	return nil
 }
@@ -433,7 +439,6 @@ func validateConfig(cfg *Config) error {
 
 func ensureDirs(cfg *Config) error {
 	dirs := []string{
-		cfg.LogPath,
 		filepath.Dir(cfg.DBPath),
 		cfg.DownloadPath,
 		filepath.Join(cfg.DownloadPath, "audio"),
@@ -478,8 +483,40 @@ func CreateDefaultConfig(path string) error {
 # RU: пути к данным
 env_path: "%s"
 db_path: "%s"
-log_path: "%s"
 download_path: "%s"
+
+# EN: logging
+# level: minimal level of messages: trace, debug, info, warn, error or off
+# modules: levels of separate modules, the rest of modules use level
+#   app - startup, updates and versions, max - connection to MAX, protocol - all WebSocket frames (trace level),
+#   telegram - Telegram Bot API, bridge - forwarding of messages, media - downloading of media
+# console and file: outputs of logs, every output has its own level and format (text or json)
+# max_size_mb: a new file is started when the current one exceeds this size, max_files and max_age: how many and how old files are kept (0 = no limit)
+# RU: логирование
+# level: минимальный уровень сообщений: trace, debug, info, warn, error или off
+# modules: уровни отдельных модулей, остальные модули используют level
+#   app - запуск, обновления и версии, max - подключение к MAX, protocol - все кадры WebSocket (уровень trace),
+#   telegram - Telegram Bot API, bridge - пересылка сообщений, media - скачивание медиа
+# console и file: куда пишутся логи, у каждого вывода свой уровень и формат (text или json)
+# max_size_mb: при превышении этого размера начинается новый файл, max_files и max_age: сколько и каких по возрасту файлов хранить (0 = без ограничений)
+log:
+  path: "%s"
+  level: %s
+  time_format: "%s"
+  modules:
+    protocol: info
+  console:
+    enabled: true
+    level: trace
+    format: %s
+    color: true
+  file:
+    enabled: true
+    level: trace
+    format: %s
+    max_size_mb: %d
+    max_files: %d
+    max_age: %s
 
 # EN: will media from MAX be saved to disk (download_path)? if false, media is streamed to Telegram without saving to disk
 # RU: будут ли медиа из MAX сохраняться на диск (download_path)? если false, медиа потоково передаются в Telegram без сохранения на диск
@@ -692,7 +729,9 @@ file_headers: |
 %s
 `,
 		AppName, AppVersion,
-		DefaultEnvPath, DefaultDBPath, DefaultLogPath, DefaultDownloadPath,
+		DefaultEnvPath, DefaultDBPath, DefaultDownloadPath,
+		DefaultLogPath, DefaultLogLevel, DefaultLogTimeFormat, DefaultLogFormat, DefaultLogFormat,
+		DefaultLogMaxSizeMB, DefaultLogMaxFiles, DefaultLogMaxAge,
 		DefaultSaveMedia,
 		DefaultDownloadMaxAge, DefaultDownloadMaxSizeMB, DefaultDownloadCleanupInterval,
 		DefaultTimezone,
