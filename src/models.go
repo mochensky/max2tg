@@ -142,6 +142,12 @@ type BotConfig struct {
 	ProxyConfig *ProxyConfig `yaml:"-"`
 }
 
+type TelegramToMaxConfig struct {
+	Enabled      bool    `yaml:"enabled"`
+	AllowedUsers []int64 `yaml:"allowed_users"`
+	Typing       bool    `yaml:"typing"`
+}
+
 type AppConfig struct {
 	Path     string
 	Global   *Config
@@ -219,6 +225,8 @@ type Config struct {
 	ReadMessages      bool          `yaml:"read_messages"`
 	ReadMessagesDelay time.Duration `yaml:"read_messages_delay"`
 
+	TelegramToMax TelegramToMaxConfig `yaml:"telegram_to_max"`
+
 	MessageFormat *MessageFormatConfig `yaml:"message_format"`
 	Formatter     *Formatter           `yaml:"-"`
 
@@ -227,6 +235,15 @@ type Config struct {
 	AudioHeaders string           `yaml:"audio_headers"`
 	PhotoHeaders string           `yaml:"photo_headers"`
 	FileHeaders  string           `yaml:"file_headers"`
+}
+
+func (a *AppConfig) Bot(name string) *BotConfig {
+	for _, bot := range a.Bots {
+		if bot.Name == name {
+			return bot
+		}
+	}
+	return nil
 }
 
 func (c *Config) Logger(module string) *Logger {

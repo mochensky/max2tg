@@ -103,6 +103,18 @@ func (s *TelegramSender) FindRoute(maxChatID int) *ChatRoute {
 	return nil
 }
 
+func (s *TelegramSender) FindTelegramRoute(chatID int64, topicID int) *ChatRoute {
+	s.routesMu.RLock()
+	defer s.routesMu.RUnlock()
+	for i := range s.routes {
+		if s.routes[i].TelegramChatID == chatID && s.routes[i].TelegramTopicID == topicID {
+			route := s.routes[i]
+			return &route
+		}
+	}
+	return nil
+}
+
 func (s *TelegramSender) GetRoutes() []ChatRoute {
 	s.routesMu.RLock()
 	defer s.routesMu.RUnlock()

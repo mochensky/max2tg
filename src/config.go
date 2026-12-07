@@ -58,6 +58,8 @@ const (
 	DefaultGhostMode         = false
 	DefaultReadMessages      = false
 	DefaultReadMessagesDelay = 2 * time.Second
+	DefaultTelegramToMax     = false
+	DefaultTelegramTyping    = true
 
 	DefaultUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36"
 	DefaultSecChUA         = `"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"`
@@ -182,6 +184,7 @@ func newDefaultConfig(path string) *Config {
 		GhostMode:               DefaultGhostMode,
 		ReadMessages:            DefaultReadMessages,
 		ReadMessagesDelay:       DefaultReadMessagesDelay,
+		TelegramToMax:           TelegramToMaxConfig{Enabled: DefaultTelegramToMax, Typing: DefaultTelegramTyping},
 		VideoHeaders:            DefaultVideoHeaders,
 		AudioHeaders:            DefaultAudioHeaders,
 		PhotoHeaders:            DefaultPhotoHeaders,
@@ -316,7 +319,28 @@ func parseConfig(configPath string, createEnv bool) (*AppConfig, error) {
 		app.Accounts = append(app.Accounts, account)
 	}
 
+	if err := checkTelegramRoutes(app.Accounts); err != nil {
+		return nil, fmt.Errorf("config validation failed: %w", err)
+	}
+
 	return app, nil
+}
+
+func checkTelegramRoutes(accounts []*Config) error {
+	owners := map[string]string{}
+	for _, account := range accounts {
+		if !account.TelegramToMax.Enabled {
+			continue
+		}
+		for _, route := range account.ChatRoutes {
+			key := fmt.Sprintf("%s/%d/%d", account.Bot, route.TelegramChatID, route.TelegramTopicID)
+			if owner, ok := owners[key]; ok {
+				return fmt.Errorf("Telegram chat %d (topic %d) is used by several routes of %s and %s with telegram_to_max, messages from it cannot be routed to MAX", route.TelegramChatID, route.TelegramTopicID, owner, account.Name)
+			}
+			owners[key] = account.Name
+		}
+	}
+	return nil
 }
 
 var globalKeys = map[string]bool{
@@ -536,6 +560,9 @@ func prepareAccount(account *Config, bots []*BotConfig) error {
 		if route.TelegramChatID == 0 {
 			return fmt.Errorf("invalid route at index %d: telegram_chat_id cannot be zero", i)
 		}
+	}
+	if account.TelegramToMax.Enabled && len(account.TelegramToMax.AllowedUsers) == 0 {
+		return fmt.Errorf("telegram_to_max is enabled, but telegram_to_max.allowed_users is empty")
 	}
 
 	return normalizeConfig(account)
@@ -824,6 +851,21 @@ accounts:
 # EN: ===== 3. shared settings of accounts, every account can override them in the accounts section =====
 # RU: ===== 3. общие настройки аккаунтов, каждый аккаунт может переопределить их в разделе accounts =====
 
+# EN: sending messages from Telegram to MAX: messages written in a routed Telegram chat or topic are sent to the linked MAX chat from the account
+# a reply to a message in Telegram becomes a reply to the same message in MAX, before sending the MAX chat is marked as read
+# the bot must see messages of the group: disable the privacy mode in @BotFather or make the bot an administrator
+# allowed_users: Telegram user IDs that are allowed to write to MAX, messages of other users are ignored
+# typing: show "typing..." in MAX before sending, as a real user does
+# RU: отправка сообщений из Telegram в MAX: сообщения, написанные в чате или топике Telegram с маршрутом, отправляются в связанный чат MAX от имени аккаунта
+# ответ на сообщение в Telegram становится ответом на то же сообщение в MAX, перед отправкой чат MAX отмечается прочитанным
+# бот должен видеть сообщения группы: отключите privacy mode в @BotFather или сделайте бота администратором
+# allowed_users: ID пользователей Telegram, которым разрешено писать в MAX, сообщения остальных пользователей игнорируются
+# typing: показывать «печатает...» в MAX перед отправкой, как это делает настоящий пользователь
+telegram_to_max:
+  enabled: %t
+  allowed_users: []
+  typing: %t
+
 # EN: ghost mode: the account is not shown as online in MAX, as if the browser tab is in the background
 # RU: режим призрака: аккаунт не отображается в сети в MAX, как будто вкладка браузера свёрнута
 ghost_mode: %t
@@ -883,6 +925,10 @@ message_format:
   # EN: note about a file that exceeds the Telegram size limit
   # RU: пометка о файле, превышающем ограничение Telegram по размеру
   file_too_large: %s
+
+  # EN: reply in Telegram when a message could not be sent to MAX
+  # RU: ответ в Telegram, если сообщение не удалось отправить в MAX
+  send_failed: %s
 
   # EN: title of automatically created topics
   # RU: название автоматически создаваемых топиков
@@ -982,6 +1028,7 @@ base_retry_delay: %s
 		DefaultLogMaxSizeMB, DefaultLogMaxFiles, DefaultLogMaxAge,
 		DefaultAccountName, DefaultTelegramAPIURL, DefaultTelegramFileLimitMB, DefaultTelegramPhotoLimitMB,
 		DefaultAccountName, DefaultAccountName, DefaultAutoTopicsChatID,
+		DefaultTelegramToMax, DefaultTelegramTyping,
 		DefaultGhostMode,
 		DefaultReadMessages, DefaultReadMessagesDelay,
 		DefaultSyncHistoryDepth,
@@ -998,6 +1045,7 @@ base_retry_delay: %s
 		yamlQuote(DefaultEventLeaveTemplate),
 		yamlQuote(DefaultEventCreateTemplate),
 		yamlQuote(DefaultFileTooLargeTemplate),
+		yamlQuote(DefaultSendFailedTemplate),
 		yamlQuote(DefaultTopicTitleTemplate),
 		yamlQuote(DefaultDebugDisconnectedTemplate),
 		yamlQuote(DefaultDebugReconnectedTemplate),

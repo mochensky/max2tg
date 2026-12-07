@@ -99,6 +99,46 @@ func (rb *RequestBuilder) ReadMessage(chatID, messageID int, mark int64) WebSock
 	return rb.buildBaseRequest(CHAT_MARK, payload)
 }
 
+func (rb *RequestBuilder) SendMessage(chatID int, cid int64, text string, elements []orderedMap, replyTo int64, attaches []orderedMap) WebSocketPayload {
+	message := orderedMap{}
+	if text != "" {
+		message = append(message, orderedField{"text", text})
+	}
+	message = append(message, orderedField{"cid", MaxID(cid)})
+	if text != "" {
+		message = append(message, orderedField{"elements", nonNilElements(elements)})
+	}
+	if replyTo != 0 {
+		message = append(message, orderedField{"link", orderedMap{
+			{"type", "REPLY"},
+			{"messageId", MaxID(replyTo)},
+		}})
+	}
+	message = append(message, orderedField{"attaches", nonNilElements(attaches)})
+
+	payload := orderedMap{
+		{"chatId", MaxID(chatID)},
+		{"message", message},
+		{"notify", true},
+	}
+	return rb.buildBaseRequest(SEND_MESSAGE, payload)
+}
+
+func (rb *RequestBuilder) Typing(chatID int, kind string) WebSocketPayload {
+	payload := orderedMap{
+		{"chatId", MaxID(chatID)},
+		{"type", kind},
+	}
+	return rb.buildBaseRequest(TYPING, payload)
+}
+
+func nonNilElements(elements []orderedMap) []orderedMap {
+	if elements == nil {
+		return []orderedMap{}
+	}
+	return elements
+}
+
 func (rb *RequestBuilder) GetContacts(contactIDs []int) WebSocketPayload {
 	payload := orderedMap{
 		{"contactIds", toMaxIDs(contactIDs)},

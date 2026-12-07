@@ -66,6 +66,7 @@ func main() {
 
 	appLog.Infof("Starting %d account(s)", len(app.Accounts))
 
+	pollers := map[string]*src.TelegramPoller{}
 	for _, account := range app.Accounts {
 		accountID, err := db.Account(account.Name)
 		if err != nil {
@@ -73,13 +74,24 @@ func main() {
 			continue
 		}
 
-		go func(account *src.Config, accountID int64) {
-			log := account.Logger("app")
-			src.UpdateClientVersions(account)
-			if err := src.NewBridge(account, db, accountID).Start(); err != nil {
-				log.Errorf("%v", err)
+		bridge := src.NewBridge(account, db, accountID)
+		if account.TelegramToMax.Enabled {
+			if pollers[account.Bot] == nil {
+				pollers[account.Bot] = src.NewTelegramPoller(app.Bot(account.Bot))
 			}
-		}(account, accountID)
+			pollers[account.Bot].Add(bridge)
+		}
+
+		go func(account *src.Config, bridge *src.Bridge) {
+			src.UpdateClientVersions(account)
+			if err := bridge.Start(); err != nil {
+				account.Logger("app").Errorf("%v", err)
+			}
+		}(account, bridge)
+	}
+
+	for _, poller := range pollers {
+		go poller.Run()
 	}
 
 	select {}

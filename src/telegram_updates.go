@@ -1,0 +1,216 @@
+package src
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	telegramPollTimeout    = 50
+	telegramPollRetryDelay = 5 * time.Second
+	mediaGroupWaitTime     = 1500 * time.Millisecond
+)
+
+type TelegramUser struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	Username  string `json:"username"`
+}
+
+type TelegramChat struct {
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
+}
+
+type TelegramEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+	URL    string `json:"url"`
+}
+
+type TelegramMessage struct {
+	MessageID       int              `json:"message_id"`
+	MessageThreadID int              `json:"message_thread_id"`
+	IsTopicMessage  bool             `json:"is_topic_message"`
+	From            *TelegramUser    `json:"from"`
+	Chat            TelegramChat     `json:"chat"`
+	Date            int64            `json:"date"`
+	Text            string           `json:"text"`
+	Caption         string           `json:"caption"`
+	Entities        []TelegramEntity `json:"entities"`
+	CaptionEntities []TelegramEntity `json:"caption_entities"`
+	ReplyToMessage  *TelegramMessage `json:"reply_to_message"`
+	MediaGroupID    string           `json:"media_group_id"`
+}
+
+func (m *TelegramMessage) TopicID() int {
+	if m.IsTopicMessage {
+		return m.MessageThreadID
+	}
+	return 0
+}
+
+func (m *TelegramMessage) Content() (string, []TelegramEntity) {
+	if m.Text != "" {
+		return m.Text, m.Entities
+	}
+	return m.Caption, m.CaptionEntities
+}
+
+func (m *TelegramMessage) ReplyTo() *TelegramMessage {
+	reply := m.ReplyToMessage
+	if reply == nil || (m.IsTopicMessage && reply.MessageID == m.MessageThreadID) {
+		return nil
+	}
+	return reply
+}
+
+type TelegramUpdate struct {
+	UpdateID int              `json:"update_id"`
+	Message  *TelegramMessage `json:"message"`
+}
+
+type TelegramJob struct {
+	Messages []*TelegramMessage
+	Route    ChatRoute
+}
+
+type TelegramPoller struct {
+	bot        *BotConfig
+	httpClient *http.Client
+	bridges    []*Bridge
+	groups     map[string]*TelegramJob
+	groupsMu   sync.Mutex
+	log        *Logger
+}
+
+func NewTelegramPoller(bot *BotConfig) *TelegramPoller {
+	log := NewLogger("telegram").WithAccount("bot " + bot.Name)
+	timeout := (telegramPollTimeout + 15) * time.Second
+	httpClient, err := BuildHTTPClientWithProxy(bot.ProxyConfig, timeout)
+	if err != nil {
+		log.Warnf("Failed to configure Telegram proxy, using direct connection: %v", err)
+		httpClient = &http.Client{Timeout: timeout}
+	}
+	return &TelegramPoller{
+		bot:        bot,
+		httpClient: httpClient,
+		groups:     map[string]*TelegramJob{},
+		log:        log,
+	}
+}
+
+func (p *TelegramPoller) Add(bridge *Bridge) {
+	p.bridges = append(p.bridges, bridge)
+}
+
+func (p *TelegramPoller) Run() {
+	defer func() {
+		if r := recover(); r != nil {
+			p.log.Errorf("PANIC in Telegram polling: %v", r)
+		}
+	}()
+
+	p.log.Infof("Receiving messages from Telegram for %d account(s)", len(p.bridges))
+
+	offset := 0
+	for {
+		updates, err := p.getUpdates(offset)
+		if err != nil {
+			p.log.Warnf("Failed to get updates from Telegram: %v, retrying in %v", err, telegramPollRetryDelay)
+			time.Sleep(telegramPollRetryDelay)
+			continue
+		}
+		for _, update := range updates {
+			if update.UpdateID >= offset {
+				offset = update.UpdateID + 1
+			}
+			p.dispatch(update)
+		}
+	}
+}
+
+func (p *TelegramPoller) getUpdates(offset int) ([]TelegramUpdate, error) {
+	payload := map[string]interface{}{
+		"offset":          offset,
+		"timeout":         telegramPollTimeout,
+		"allowed_updates": []string{"message"},
+	}
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := p.httpClient.Post(fmt.Sprintf("%s/bot%s/getUpdates", p.bot.APIURL, p.bot.Token), "application/json", bytes.NewReader(jsonData))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	var result struct {
+		OK          bool             `json:"ok"`
+		Description string           `json:"description"`
+		Result      []TelegramUpdate `json:"result"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	if !result.OK {
+		if resp.StatusCode == http.StatusConflict {
+			return nil, fmt.Errorf("%s (the bot is used by another program or has a webhook)", result.Description)
+		}
+		return nil, fmt.Errorf("telegram API error: %s", result.Description)
+	}
+	return result.Result, nil
+}
+
+func (p *TelegramPoller) findBridge(message *TelegramMessage) (*Bridge, *ChatRoute) {
+	for _, bridge := range p.bridges {
+		if route := bridge.sender.FindTelegramRoute(message.Chat.ID, message.TopicID()); route != nil {
+			return bridge, route
+		}
+	}
+	return nil, nil
+}
+
+func (p *TelegramPoller) dispatch(update TelegramUpdate) {
+	message := update.Message
+	if message == nil || message.From == nil || message.From.IsBot {
+		return
+	}
+
+	bridge, route := p.findBridge(message)
+	if bridge == nil {
+		p.log.Debugf("No route for Telegram chat %d (topic %d), skipping message %d", message.Chat.ID, message.TopicID(), message.MessageID)
+		return
+	}
+
+	if message.MediaGroupID == "" {
+		bridge.EnqueueTelegram(&TelegramJob{Messages: []*TelegramMessage{message}, Route: *route})
+		return
+	}
+
+	p.groupsMu.Lock()
+	defer p.groupsMu.Unlock()
+	if job, ok := p.groups[message.MediaGroupID]; ok {
+		job.Messages = append(job.Messages, message)
+		return
+	}
+	job := &TelegramJob{Messages: []*TelegramMessage{message}, Route: *route}
+	p.groups[message.MediaGroupID] = job
+	time.AfterFunc(mediaGroupWaitTime, func() {
+		p.groupsMu.Lock()
+		delete(p.groups, message.MediaGroupID)
+		p.groupsMu.Unlock()
+		bridge.EnqueueTelegram(job)
+	})
+}

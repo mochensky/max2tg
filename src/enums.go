@@ -18,6 +18,10 @@ const (
 	GET_CHATS            Opcode = 48
 	GET_MESSAGES         Opcode = 49
 	CHAT_MARK            Opcode = 50
+	SEND_MESSAGE         Opcode = 64
+	TYPING               Opcode = 65
+	DELETE_MESSAGE       Opcode = 66
+	EDIT_MESSAGE         Opcode = 67
 	SUBSCRIBE_CHAT       Opcode = 75
 	GET_VIDEO            Opcode = 83
 	GET_FILE             Opcode = 88

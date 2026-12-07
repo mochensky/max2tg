@@ -33,6 +33,7 @@ const (
 	DefaultEventLeaveTemplate  = `{{.Actor}} покинул(-а) чат`
 	DefaultEventCreateTemplate = `{{.Actor}} создал(-а) новый чат`
 
+	DefaultSendFailedTemplate   = `Не удалось отправить сообщение в MAX: {{.Error}}`
 	DefaultFileTooLargeTemplate = `[Файл слишком много весит ({{.Size}})]`
 	DefaultTopicTitleTemplate   = `{{.Title}}`
 
@@ -65,6 +66,7 @@ type MessageFormatConfig struct {
 	Event             string             `yaml:"event"`
 	Events            EventsFormatConfig `yaml:"events"`
 	FileTooLarge      string             `yaml:"file_too_large"`
+	SendFailed        string             `yaml:"send_failed"`
 	TopicTitle        string             `yaml:"topic_title"`
 	Debug             DebugFormatConfig  `yaml:"debug"`
 }
@@ -136,6 +138,7 @@ type Formatter struct {
 	eventLeave      *template.Template
 	eventCreate     *template.Template
 	fileTooLarge    *template.Template
+	sendFailed      *template.Template
 	topicTitle      *template.Template
 	disconnected    *template.Template
 	reconnected     *template.Template
@@ -199,6 +202,7 @@ func NewFormatter(cfg *MessageFormatConfig, loc *time.Location) (*Formatter, err
 		{"events.leave", cfg.Events.Leave, DefaultEventLeaveTemplate, &f.eventLeave},
 		{"events.create", cfg.Events.Create, DefaultEventCreateTemplate, &f.eventCreate},
 		{"file_too_large", cfg.FileTooLarge, DefaultFileTooLargeTemplate, &f.fileTooLarge},
+		{"send_failed", cfg.SendFailed, DefaultSendFailedTemplate, &f.sendFailed},
 		{"topic_title", cfg.TopicTitle, DefaultTopicTitleTemplate, &f.topicTitle},
 		{"debug.disconnected", cfg.Debug.Disconnected, DefaultDebugDisconnectedTemplate, &f.disconnected},
 		{"debug.reconnected", cfg.Debug.Reconnected, DefaultDebugReconnectedTemplate, &f.reconnected},
@@ -276,6 +280,10 @@ func (f *Formatter) FileTooLarge(size int64) string {
 		Size  string
 		Bytes int64
 	}{FormatFileSize(size), size})
+}
+
+func (f *Formatter) SendFailed(err error) string {
+	return f.render(f.sendFailed, struct{ Error string }{EscapeHTML(err.Error())})
 }
 
 func (f *Formatter) TopicTitle(title string, chatID int) string {

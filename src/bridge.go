@@ -18,21 +18,30 @@ type Bridge struct {
 	channelNames *SafeIntMap
 	chatTitles   *SafeIntMap
 	processing   sync.Map
-	log          *Logger
+	pendingCIDs  sync.Map
+
+	telegramQueue chan *TelegramJob
+
+	log *Logger
 }
 
 func NewBridge(cfg *Config, db *Database, accountID int64) *Bridge {
-	return &Bridge{
-		config:       cfg,
-		client:       NewClient(cfg),
-		db:           db,
-		sender:       NewTelegramSender(cfg.TGToken, cfg.ChatRoutes, cfg),
-		accountID:    accountID,
-		userNames:    NewSafeMap(),
-		channelNames: NewSafeIntMap(),
-		chatTitles:   NewSafeIntMap(),
-		log:          cfg.Logger("bridge"),
+	b := &Bridge{
+		config:        cfg,
+		client:        NewClient(cfg),
+		db:            db,
+		sender:        NewTelegramSender(cfg.TGToken, cfg.ChatRoutes, cfg),
+		accountID:     accountID,
+		userNames:     NewSafeMap(),
+		channelNames:  NewSafeIntMap(),
+		chatTitles:    NewSafeIntMap(),
+		telegramQueue: make(chan *TelegramJob, telegramQueueSize),
+		log:           cfg.Logger("bridge"),
 	}
+	if cfg.TelegramToMax.Enabled {
+		go b.runTelegramQueue()
+	}
+	return b
 }
 
 func (b *Bridge) Start() error {
@@ -491,6 +500,13 @@ func (b *Bridge) processMessage(message Message) {
 		route = created
 	}
 
+	if message.CID != nil {
+		if _, own := b.pendingCIDs.Load(int64(*message.CID)); own {
+			b.log.Debugf("Message %d was sent from Telegram, skipping", message.ID)
+			return
+		}
+	}
+
 	if _, busy := b.processing.LoadOrStore(message.ID, struct{}{}); busy {
 		b.log.Debugf("Message %d is already being processed, skipping duplicate", message.ID)
 		return
@@ -702,6 +718,11 @@ func (b *Bridge) handleEditedMessage(message Message) {
 		return
 	}
 
+	if stored.Direction == DirectionTelegramToMax {
+		b.log.Debugf("Edited message %d was sent from Telegram, skipping", message.ID)
+		return
+	}
+
 	tgMsgID := stored.TelegramMessageID()
 	chatID := b.telegramChatID(stored, message.ChatID)
 	if tgMsgID == 0 || chatID == 0 {
@@ -732,6 +753,15 @@ func (b *Bridge) handleEditedMessage(message Message) {
 	}
 }
 
+func (b *Bridge) deleteTelegramMessages(chatID int64, stored *StoredMessage) {
+	for _, id := range stored.TelegramMessageIDs {
+		if err := b.sender.DeleteMessage(chatID, int(id)); err != nil {
+			b.log.Errorf("Failed to delete message %d (TG ID %d) in Telegram: %v", stored.MaxMessageID, id, err)
+		}
+	}
+	b.db.DeleteMessage(stored.ID)
+}
+
 func (b *Bridge) handleDeletedMessage(message Message) {
 	if b.sender.FindRoute(message.ChatID) == nil {
 		return
@@ -750,13 +780,19 @@ func (b *Bridge) handleDeletedMessage(message Message) {
 		return
 	}
 
-	if !b.config.SaveDeleted {
-		for _, id := range stored.TelegramMessageIDs {
-			if err := b.sender.DeleteMessage(chatID, int(id)); err != nil {
-				b.log.Errorf("Failed to delete message %d (TG ID %d) in Telegram: %v", message.ID, id, err)
-			}
+	if stored.Direction == DirectionTelegramToMax {
+		if b.config.SaveDeleted {
+			b.db.MarkMessageDeleted(stored.ID, time.Now().Unix())
+			b.log.Infof("Message %d sent from Telegram was deleted in MAX", message.ID)
+			return
 		}
-		b.db.DeleteMessage(stored.ID)
+		b.deleteTelegramMessages(chatID, stored)
+		b.log.Infof("Message %d sent from Telegram was deleted in MAX and Telegram", message.ID)
+		return
+	}
+
+	if !b.config.SaveDeleted {
+		b.deleteTelegramMessages(chatID, stored)
 		b.log.Infof("Message %d deleted from Telegram and database", message.ID)
 		return
 	}
