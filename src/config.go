@@ -46,6 +46,7 @@ const (
 	DefaultPingTimeout       = 90 * time.Second
 	DefaultAuthRetryInterval = 5 * time.Minute
 	DefaultClientEmulation   = false
+	DefaultGhostMode         = false
 	DefaultReadMessages      = false
 	DefaultReadMessagesDelay = 2 * time.Second
 
@@ -165,6 +166,7 @@ var DefaultConfig = &Config{
 	PingTimeout:             DefaultPingTimeout,
 	AuthRetryInterval:       DefaultAuthRetryInterval,
 	ClientEmulation:         DefaultClientEmulation,
+	GhostMode:               DefaultGhostMode,
 	ReadMessages:            DefaultReadMessages,
 	ReadMessagesDelay:       DefaultReadMessagesDelay,
 	VideoHeaders:            DefaultVideoHeaders,
@@ -548,6 +550,10 @@ auth_retry_interval: %s
 # делает бота ещё менее отличимым от настоящего браузера, но увеличивает трафик
 client_emulation: %t
 
+# EN: ghost mode: the account is not shown as online in MAX, as if the browser tab is in the background
+# RU: режим призрака: аккаунт не отображается в сети в MAX, как будто вкладка браузера свёрнута
+ghost_mode: %t
+
 # EN: mark forwarded messages as read in MAX, as if you have read them in the browser
 # read_messages_delay: delay before marking a message as read (a random part of up to a half of it is added)
 # RU: отмечать пересланные сообщения прочитанными в MAX, как будто вы прочитали их в браузере
@@ -699,6 +705,7 @@ file_headers: |
 		DefaultPingTimeout,
 		DefaultAuthRetryInterval,
 		DefaultClientEmulation,
+		DefaultGhostMode,
 		DefaultReadMessages,
 		DefaultReadMessagesDelay,
 		DefaultAutoTopicsChatID,

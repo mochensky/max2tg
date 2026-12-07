@@ -228,7 +228,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 					return
 				}
 
-				if err := c.send(c.requestBuilder.Ping(true)); err != nil {
+				if err := c.send(c.requestBuilder.Ping()); err != nil {
 					Logf("Ping failed: %v", err)
 					return
 				}

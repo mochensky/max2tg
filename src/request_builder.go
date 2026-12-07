@@ -65,9 +65,13 @@ func (rb *RequestBuilder) Init() WebSocketPayload {
 	return rb.buildBaseRequest(INIT, payload)
 }
 
-func (rb *RequestBuilder) Ping(interactive bool) WebSocketPayload {
+func (rb *RequestBuilder) interactive() bool {
+	return !rb.config.GhostMode
+}
+
+func (rb *RequestBuilder) Ping() WebSocketPayload {
 	payload := orderedMap{
-		{"interactive", interactive},
+		{"interactive", rb.interactive()},
 	}
 	return rb.buildBaseRequest(PING, payload)
 }
@@ -76,7 +80,7 @@ func (rb *RequestBuilder) Authenticate(chatsCount int) WebSocketPayload {
 	payload := orderedMap{
 		{"token", rb.config.Token},
 		{"chatsCount", chatsCount},
-		{"interactive", true},
+		{"interactive", rb.interactive()},
 		{"chatsSync", 0},
 		{"contactsSync", 0},
 		{"presenceSync", 0},

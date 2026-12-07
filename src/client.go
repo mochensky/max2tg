@@ -596,7 +596,7 @@ func (c *Client) EmulateWebClient() {
 	}
 	requests = append(requests,
 		rb.SyncBanners(),
-		rb.Ping(true),
+		rb.Ping(),
 		rb.GetStories(len(chats)),
 		rb.SyncFolders(),
 		rb.SyncAssets("STICKER"),

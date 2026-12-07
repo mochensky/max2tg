@@ -194,6 +194,7 @@ type Config struct {
 	PingTimeout       time.Duration `yaml:"ping_timeout"`
 	AuthRetryInterval time.Duration `yaml:"auth_retry_interval"`
 	ClientEmulation   bool          `yaml:"client_emulation"`
+	GhostMode         bool          `yaml:"ghost_mode"`
 	ReadMessages      bool          `yaml:"read_messages"`
 	ReadMessagesDelay time.Duration `yaml:"read_messages_delay"`
 
