@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ const (
 	yandexDownloadURL   = "https://browser.yandex.ru/download/?os=win&x64=1&full=1"
 	chromeVersionsURL   = "https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1"
 	versionCheckTimeout = 15 * time.Second
+	maxScannedScripts   = 60
 	yandexChromiumLag   = 1
 )
 
@@ -23,6 +25,7 @@ var (
 	appEntryPattern       = regexp.MustCompile(`_app/immutable/entry/app\.[\w-]+\.js`)
 	rootNodePattern       = regexp.MustCompile(`nodes/0\.[\w-]+\.js`)
 	maxAppVersionPattern  = regexp.MustCompile("`wss://[\\w.-]+/websocket`,[\\w$]+=`(\\d+(?:\\.\\d+){1,3})`")
+	scriptImportPattern   = regexp.MustCompile(`"(\.{1,2}/[\w./-]+\.js)"`)
 	yandexVersionPattern  = regexp.MustCompile(`/browser/yandex/(\d+)_(\d+)_(\d+)_(\d+)`)
 	chromeMajorPattern    = regexp.MustCompile(`Chrome/\d+\.0\.0\.0`)
 	yandexUAPattern       = regexp.MustCompile(`YaBrowser/[\d.]+`)
@@ -150,15 +153,43 @@ func fetchMaxAppVersion(client *http.Client) (string, error) {
 		return "", fmt.Errorf("root node not found")
 	}
 
-	_, script, err := fetchText(client, maxWebURL+"_app/immutable/"+node, true)
-	if err != nil {
-		return "", err
+	return findMaxAppVersion(client, maxWebURL+"_app/immutable/"+node)
+}
+
+func findMaxAppVersion(client *http.Client, rootURL string) (string, error) {
+	queue := []string{rootURL}
+	visited := map[string]struct{}{rootURL: {}}
+
+	for scanned := 0; len(queue) > 0 && scanned < maxScannedScripts; scanned++ {
+		scriptURL := queue[0]
+		queue = queue[1:]
+
+		_, script, err := fetchText(client, scriptURL, true)
+		if err != nil {
+			return "", err
+		}
+		if match := maxAppVersionPattern.FindStringSubmatch(script); match != nil {
+			return match[1], nil
+		}
+
+		base, err := url.Parse(scriptURL)
+		if err != nil {
+			continue
+		}
+		for _, match := range scriptImportPattern.FindAllStringSubmatch(script, -1) {
+			ref, err := url.Parse(match[1])
+			if err != nil {
+				continue
+			}
+			next := base.ResolveReference(ref).String()
+			if _, ok := visited[next]; ok {
+				continue
+			}
+			visited[next] = struct{}{}
+			queue = append(queue, next)
+		}
 	}
-	match := maxAppVersionPattern.FindStringSubmatch(script)
-	if match == nil {
-		return "", fmt.Errorf("version not found")
-	}
-	return match[1], nil
+	return "", fmt.Errorf("version not found")
 }
 
 func fetchYandexVersion(client *http.Client) (string, error) {
