@@ -69,6 +69,7 @@ type TelegramMessage struct {
 	Entities        []TelegramEntity `json:"entities"`
 	CaptionEntities []TelegramEntity `json:"caption_entities"`
 	ReplyToMessage  *TelegramMessage `json:"reply_to_message"`
+	EditDate        int64            `json:"edit_date"`
 	MediaGroupID    string           `json:"media_group_id"`
 
 	Photo     []TelegramPhotoSize `json:"photo"`
@@ -141,12 +142,14 @@ func (m *TelegramMessage) ReplyTo() *TelegramMessage {
 }
 
 type TelegramUpdate struct {
-	UpdateID int              `json:"update_id"`
-	Message  *TelegramMessage `json:"message"`
+	UpdateID      int              `json:"update_id"`
+	Message       *TelegramMessage `json:"message"`
+	EditedMessage *TelegramMessage `json:"edited_message"`
 }
 
 type TelegramJob struct {
 	Messages []*TelegramMessage
+	Edited   bool
 	Route    ChatRoute
 }
 
@@ -209,7 +212,7 @@ func (p *TelegramPoller) getUpdates(offset int) ([]TelegramUpdate, error) {
 	payload := map[string]interface{}{
 		"offset":          offset,
 		"timeout":         telegramPollTimeout,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": []string{"message", "edited_message"},
 	}
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
@@ -251,7 +254,10 @@ func (p *TelegramPoller) findBridge(message *TelegramMessage) (*Bridge, *ChatRou
 }
 
 func (p *TelegramPoller) dispatch(update TelegramUpdate) {
-	message := update.Message
+	message, edited := update.Message, false
+	if message == nil {
+		message, edited = update.EditedMessage, true
+	}
 	if message == nil || message.From == nil || message.From.IsBot {
 		return
 	}
@@ -262,8 +268,8 @@ func (p *TelegramPoller) dispatch(update TelegramUpdate) {
 		return
 	}
 
-	if message.MediaGroupID == "" {
-		bridge.EnqueueTelegram(&TelegramJob{Messages: []*TelegramMessage{message}, Route: *route})
+	if message.MediaGroupID == "" || edited {
+		bridge.EnqueueTelegram(&TelegramJob{Messages: []*TelegramMessage{message}, Edited: edited, Route: *route})
 		return
 	}
 

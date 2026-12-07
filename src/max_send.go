@@ -36,6 +36,39 @@ func (c *Client) SendMessage(chatID int, cid int64, text string, elements []orde
 	return parseMessage(data, chatID), nil
 }
 
+func (c *Client) EditMessage(chatID int, messageID int64, text string, elements []orderedMap, attaches []orderedMap) error {
+	_, err := c.request(c.connection.GetRequestBuilder().EditMessage(chatID, messageID, text, elements, attaches), EDIT_MESSAGE)
+	return err
+}
+
+func (c *Client) FindMessage(chatID int, messageID int64, sentAt int64) (*Message, error) {
+	messages, err := c.GetMessages(chatID, 1, 1, &sentAt)
+	if err != nil {
+		return nil, err
+	}
+	for i := range messages {
+		if int64(messages[i].ID) == messageID {
+			return &messages[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func requestAttaches(attaches []Attachment) []orderedMap {
+	var result []orderedMap
+	for _, attach := range attaches {
+		switch attach.Type {
+		case AttachmentTypePhoto:
+			result = append(result, orderedMap{{"_type", "PHOTO"}, {"photoToken", attach.PhotoToken}})
+		case AttachmentTypeVideo:
+			result = append(result, orderedMap{{"_type", "VIDEO"}, {"token", attach.Token}, {"videoId", MaxID(attach.VideoID)}})
+		case AttachmentTypeFile:
+			result = append(result, orderedMap{{"_type", "FILE"}, {"fileId", MaxID(attach.FileID)}})
+		}
+	}
+	return result
+}
+
 func (c *Client) SendTyping(chatID int, kind string) {
 	if !c.connection.IsConnected() {
 		return

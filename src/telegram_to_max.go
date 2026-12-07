@@ -85,7 +85,36 @@ func (b *Bridge) handleTelegramJob(job *TelegramJob) {
 		return
 	}
 
+	if job.Edited {
+		b.editFromTelegram(first, job.Route)
+		return
+	}
 	b.sendFromTelegram(job.Messages, job.Route)
+}
+
+func (b *Bridge) editFromTelegram(message *TelegramMessage, route ChatRoute) {
+	stored, err := b.db.MessageByTelegramID(b.accountID, route.TelegramChatID, int64(message.MessageID))
+	if err != nil || stored == nil || stored.Direction != DirectionTelegramToMax {
+		b.log.Debugf("Edited Telegram message %d was not sent to MAX, skipping", message.MessageID)
+		return
+	}
+
+	var attaches []orderedMap
+	if current, err := b.client.FindMessage(route.MaxChatID, stored.MaxMessageID, stored.SentAt); err != nil {
+		b.log.Warnf("Failed to get MAX message %d before editing: %v", stored.MaxMessageID, err)
+	} else if current != nil {
+		attaches = requestAttaches(current.Attaches)
+	}
+
+	text, entities := message.Content()
+	b.client.OpenChat(route.MaxChatID)
+	if err := b.client.EditMessage(route.MaxChatID, stored.MaxMessageID, text, telegramEntitiesToElements(entities), attaches); err != nil {
+		b.reportTelegramFailure(message, route, err)
+		return
+	}
+
+	b.db.MarkMessageEdited(stored.ID, message.EditDate*1000)
+	b.log.Infof("Telegram message %d edited in MAX (ID %d)", message.MessageID, stored.MaxMessageID)
 }
 
 func (b *Bridge) prepareMaxChat(chatID int, kind, text string) {

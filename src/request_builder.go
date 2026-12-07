@@ -124,6 +124,17 @@ func (rb *RequestBuilder) SendMessage(chatID int, cid int64, text string, elemen
 	return rb.buildBaseRequest(SEND_MESSAGE, payload)
 }
 
+func (rb *RequestBuilder) EditMessage(chatID int, messageID int64, text string, elements []orderedMap, attaches []orderedMap) WebSocketPayload {
+	payload := orderedMap{
+		{"chatId", MaxID(chatID)},
+		{"messageId", MaxID(messageID)},
+		{"text", text},
+		{"elements", nonNilElements(elements)},
+		{"attachments", nonNilElements(attaches)},
+	}
+	return rb.buildBaseRequest(EDIT_MESSAGE, payload)
+}
+
 func (rb *RequestBuilder) Typing(chatID int, kind string) WebSocketPayload {
 	payload := orderedMap{
 		{"chatId", MaxID(chatID)},

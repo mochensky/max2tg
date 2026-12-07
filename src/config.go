@@ -853,11 +853,13 @@ accounts:
 
 # EN: sending messages from Telegram to MAX: messages written in a routed Telegram chat or topic are sent to the linked MAX chat from the account
 # a reply to a message in Telegram becomes a reply to the same message in MAX, before sending the MAX chat is marked as read
+# edited messages are edited in MAX too
 # the bot must see messages of the group: disable the privacy mode in @BotFather or make the bot an administrator
 # allowed_users: Telegram user IDs that are allowed to write to MAX, messages of other users are ignored
 # typing: show "typing..." in MAX before sending, as a real user does
 # RU: отправка сообщений из Telegram в MAX: сообщения, написанные в чате или топике Telegram с маршрутом, отправляются в связанный чат MAX от имени аккаунта
 # ответ на сообщение в Telegram становится ответом на то же сообщение в MAX, перед отправкой чат MAX отмечается прочитанным
+# отредактированные сообщения редактируются и в MAX
 # бот должен видеть сообщения группы: отключите privacy mode в @BotFather или сделайте бота администратором
 # allowed_users: ID пользователей Telegram, которым разрешено писать в MAX, сообщения остальных пользователей игнорируются
 # typing: показывать «печатает...» в MAX перед отправкой, как это делает настоящий пользователь
