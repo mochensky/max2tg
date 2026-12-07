@@ -56,6 +56,7 @@ type Connection struct {
 	stopCh              chan struct{}
 	stopOnce            sync.Once
 	writeMu             sync.Mutex
+	activeUntil         atomic.Int64
 	log                 *Logger
 	protocolLog         *Logger
 
@@ -73,6 +74,21 @@ func NewConnection(config *Config, client ClientHandler) *Connection {
 		maxBackoffDelay: maxReconnectDelay,
 		log:             config.Logger("max"),
 		protocolLog:     config.Logger("protocol"),
+	}
+}
+
+func (c *Connection) interactive() bool {
+	return !c.config.GhostMode || time.Now().UnixMilli() < c.activeUntil.Load()
+}
+
+func (c *Connection) ShowOnline(duration time.Duration) {
+	wasInteractive := c.interactive()
+	c.activeUntil.Store(time.Now().Add(duration).UnixMilli())
+	if wasInteractive || !c.connected.Load() {
+		return
+	}
+	if err := c.send(c.requestBuilder.Ping(true)); err != nil {
+		c.log.Warnf("Failed to show the account online: %v", err)
 	}
 }
 
@@ -165,7 +181,7 @@ func (c *Connection) Authenticate(chatsCount int) (WebSocketPayload, error) {
 		return nil, NewConnectionError("WebSocket not connected")
 	}
 
-	response, err := c.sendAndReceive(c.requestBuilder.Authenticate(chatsCount), 10*time.Second)
+	response, err := c.sendAndReceive(c.requestBuilder.Authenticate(chatsCount, c.interactive()), 10*time.Second)
 	if err != nil {
 		var serverErr *ServerError
 		if errors.As(err, &serverErr) && sessionErrorCodes[serverErr.Code] {
@@ -232,7 +248,7 @@ func (c *Connection) startPing(stopCh <-chan struct{}) {
 					return
 				}
 
-				if err := c.send(c.requestBuilder.Ping()); err != nil {
+				if err := c.send(c.requestBuilder.Ping(c.interactive())); err != nil {
 					c.log.Warnf("Ping failed: %v", err)
 					return
 				}

@@ -151,16 +151,19 @@ TELEGRAM_TO_MAX_BLOCK = """# EN: sending messages from Telegram to MAX: messages
 # the bot must see messages of the group: disable the privacy mode in @BotFather or make the bot an administrator
 # allowed_users: Telegram user IDs that are allowed to write to MAX, messages of other users are ignored
 # typing: show "typing..." in MAX before sending, as a real user does
+# show_online: in the ghost mode, show the account online for a minute after sending, as a real user who has just written a message
 # RU: отправка сообщений из Telegram в MAX: сообщения, написанные в чате или топике Telegram с маршрутом, отправляются в связанный чат MAX от имени аккаунта
 # ответ на сообщение в Telegram становится ответом на то же сообщение в MAX, перед отправкой чат MAX отмечается прочитанным
 # отредактированные сообщения редактируются и в MAX
 # бот должен видеть сообщения группы: отключите privacy mode в @BotFather или сделайте бота администратором
 # allowed_users: ID пользователей Telegram, которым разрешено писать в MAX, сообщения остальных пользователей игнорируются
 # typing: показывать «печатает...» в MAX перед отправкой, как это делает настоящий пользователь
+# show_online: в режиме призрака показывать аккаунт в сети в течение минуты после отправки, как настоящего пользователя, который только что написал сообщение
 telegram_to_max:
   enabled: false
   allowed_users: []
   typing: true
+  show_online: false
 """
 
 PROXY_BLOCK = """# EN: SOCKS5 proxy for MAX in the format socks5://user:password@host:port (empty = direct connection)

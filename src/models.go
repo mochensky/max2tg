@@ -146,6 +146,7 @@ type TelegramToMaxConfig struct {
 	Enabled      bool    `yaml:"enabled"`
 	AllowedUsers []int64 `yaml:"allowed_users"`
 	Typing       bool    `yaml:"typing"`
+	ShowOnline   bool    `yaml:"show_online"`
 }
 
 type AppConfig struct {

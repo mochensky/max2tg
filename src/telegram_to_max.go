@@ -13,6 +13,7 @@ const (
 	minTypingDuration = 800 * time.Millisecond
 	maxTypingDuration = 5 * time.Second
 	typingPerRune     = 50 * time.Millisecond
+	onlineDuration    = 60 * time.Second
 )
 
 var telegramEntityTypes = map[string]string{
@@ -107,6 +108,7 @@ func (b *Bridge) editFromTelegram(message *TelegramMessage, route ChatRoute) {
 	}
 
 	text, entities := message.Content()
+	b.showOnline()
 	b.client.OpenChat(route.MaxChatID)
 	if err := b.client.EditMessage(route.MaxChatID, stored.MaxMessageID, text, telegramEntitiesToElements(entities), attaches); err != nil {
 		b.reportTelegramFailure(message, route, err)
@@ -117,7 +119,14 @@ func (b *Bridge) editFromTelegram(message *TelegramMessage, route ChatRoute) {
 	b.log.Infof("Telegram message %d edited in MAX (ID %d)", message.MessageID, stored.MaxMessageID)
 }
 
+func (b *Bridge) showOnline() {
+	if b.config.GhostMode && b.config.TelegramToMax.ShowOnline {
+		b.client.connection.ShowOnline(onlineDuration)
+	}
+}
+
 func (b *Bridge) prepareMaxChat(chatID int, kind, text string) {
+	b.showOnline()
 	b.client.OpenChat(chatID)
 	if err := b.client.ReadChat(chatID); err != nil {
 		b.log.Warnf("Failed to read MAX chat %d before sending: %v", chatID, err)

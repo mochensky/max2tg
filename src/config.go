@@ -60,6 +60,7 @@ const (
 	DefaultReadMessagesDelay = 2 * time.Second
 	DefaultTelegramToMax     = false
 	DefaultTelegramTyping    = true
+	DefaultShowOnline        = false
 
 	DefaultUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36"
 	DefaultSecChUA         = `"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"`
@@ -184,7 +185,7 @@ func newDefaultConfig(path string) *Config {
 		GhostMode:               DefaultGhostMode,
 		ReadMessages:            DefaultReadMessages,
 		ReadMessagesDelay:       DefaultReadMessagesDelay,
-		TelegramToMax:           TelegramToMaxConfig{Enabled: DefaultTelegramToMax, Typing: DefaultTelegramTyping},
+		TelegramToMax:           TelegramToMaxConfig{Enabled: DefaultTelegramToMax, Typing: DefaultTelegramTyping, ShowOnline: DefaultShowOnline},
 		VideoHeaders:            DefaultVideoHeaders,
 		AudioHeaders:            DefaultAudioHeaders,
 		PhotoHeaders:            DefaultPhotoHeaders,
@@ -862,16 +863,19 @@ accounts:
 # the bot must see messages of the group: disable the privacy mode in @BotFather or make the bot an administrator
 # allowed_users: Telegram user IDs that are allowed to write to MAX, messages of other users are ignored
 # typing: show "typing..." in MAX before sending, as a real user does
+# show_online: in the ghost mode, show the account online for a minute after sending, as a real user who has just written a message
 # RU: отправка сообщений из Telegram в MAX: сообщения, написанные в чате или топике Telegram с маршрутом, отправляются в связанный чат MAX от имени аккаунта
 # ответ на сообщение в Telegram становится ответом на то же сообщение в MAX, перед отправкой чат MAX отмечается прочитанным
 # отредактированные сообщения редактируются и в MAX
 # бот должен видеть сообщения группы: отключите privacy mode в @BotFather или сделайте бота администратором
 # allowed_users: ID пользователей Telegram, которым разрешено писать в MAX, сообщения остальных пользователей игнорируются
 # typing: показывать «печатает...» в MAX перед отправкой, как это делает настоящий пользователь
+# show_online: в режиме призрака показывать аккаунт в сети в течение минуты после отправки, как настоящего пользователя, который только что написал сообщение
 telegram_to_max:
   enabled: %t
   allowed_users: []
   typing: %t
+  show_online: %t
 
 # EN: ghost mode: the account is not shown as online in MAX, as if the browser tab is in the background
 # RU: режим призрака: аккаунт не отображается в сети в MAX, как будто вкладка браузера свёрнута
@@ -1035,7 +1039,7 @@ base_retry_delay: %s
 		DefaultLogMaxSizeMB, DefaultLogMaxFiles, DefaultLogMaxAge,
 		DefaultAccountName, DefaultTelegramAPIURL, DefaultTelegramFileLimitMB, DefaultTelegramPhotoLimitMB,
 		DefaultAccountName, DefaultAccountName, DefaultAutoTopicsChatID,
-		DefaultTelegramToMax, DefaultTelegramTyping,
+		DefaultTelegramToMax, DefaultTelegramTyping, DefaultShowOnline,
 		DefaultGhostMode,
 		DefaultReadMessages, DefaultReadMessagesDelay,
 		DefaultSyncHistoryDepth,
