@@ -1,6 +1,9 @@
 package src
 
 import (
+	"fmt"
+	"io"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -104,6 +107,33 @@ func (b *Bridge) reportTelegramFailure(message *TelegramMessage, route ChatRoute
 	}
 }
 
+func (b *Bridge) uploadTelegramMedia(media *TelegramMedia) (orderedMap, error) {
+	reader, size, err := b.sender.OpenFile(media.FileID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to download %s from Telegram: %w", strings.ToLower(media.Kind), err)
+	}
+	defer reader.Close()
+
+	upload := MaxUpload{
+		Name:        media.Name,
+		ContentType: media.ContentType,
+		Size:        size,
+		Open: func() (io.ReadCloser, error) {
+			return io.NopCloser(reader), nil
+		},
+	}
+
+	b.log.Debugf("Uploading %s %s (%d bytes) to MAX", strings.ToLower(media.Kind), media.Name, size)
+	switch media.Kind {
+	case "PHOTO":
+		return b.client.UploadPhoto(upload)
+	case "VIDEO":
+		return b.client.UploadVideo(upload)
+	default:
+		return b.client.UploadFile(upload)
+	}
+}
+
 func (b *Bridge) maxReplyTarget(message *TelegramMessage, route ChatRoute) int64 {
 	reply := message.ReplyTo()
 	if reply == nil {
@@ -126,20 +156,44 @@ func (b *Bridge) sendFromTelegram(messages []*TelegramMessage, route ChatRoute) 
 			break
 		}
 	}
-	if text == "" {
+
+	var media []*TelegramMedia
+	for _, message := range messages {
+		if item := message.Media(); item != nil {
+			media = append(media, item)
+		} else if message.Sticker != nil {
+			b.log.Infof("Stickers cannot be sent to MAX, Telegram message %d skipped", message.MessageID)
+		}
+	}
+
+	if text == "" && len(media) == 0 {
 		b.log.Debugf("Telegram message %d has nothing to send to MAX, skipping", first.MessageID)
 		return
 	}
 
 	replyTo := b.maxReplyTarget(first, route)
 
-	b.prepareMaxChat(route.MaxChatID, "TEXT", text)
+	kind := "TEXT"
+	if len(media) > 0 {
+		kind = media[0].Kind
+	}
+	b.prepareMaxChat(route.MaxChatID, kind, text)
+
+	var attaches []orderedMap
+	for _, item := range media {
+		attach, err := b.uploadTelegramMedia(item)
+		if err != nil {
+			b.reportTelegramFailure(first, route, err)
+			return
+		}
+		attaches = append(attaches, attach)
+	}
 
 	cid := -time.Now().UnixMilli()
 	b.pendingCIDs.Store(cid, struct{}{})
 	defer b.pendingCIDs.Delete(cid)
 
-	sent, err := b.client.SendMessage(route.MaxChatID, cid, text, telegramEntitiesToElements(entities), replyTo, nil)
+	sent, err := b.client.SendMessage(route.MaxChatID, cid, text, telegramEntitiesToElements(entities), replyTo, attaches)
 	if err != nil {
 		b.reportTelegramFailure(first, route, err)
 		return

@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -938,6 +939,57 @@ func (s *TelegramSender) DeleteMessage(chatID int64, messageID int) error {
 	}
 
 	return fmt.Errorf("failed to delete message after %d attempts: %w", s.maxRetries, lastErr)
+}
+
+func (s *TelegramSender) OpenFile(fileID string) (io.ReadCloser, int64, error) {
+	jsonData, err := json.Marshal(map[string]interface{}{"file_id": fileID})
+	if err != nil {
+		return nil, 0, err
+	}
+	resp, err := s.httpClient.Post(s.apiURL("getFile"), "application/json", bytes.NewReader(jsonData))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	var result struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+		Result      struct {
+			FilePath string `json:"file_path"`
+			FileSize int64  `json:"file_size"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, 0, fmt.Errorf("failed to parse Telegram response (HTTP %d): %w", resp.StatusCode, err)
+	}
+	if !result.OK {
+		return nil, 0, fmt.Errorf("telegram API error: %s", result.Description)
+	}
+
+	if filepath.IsAbs(result.Result.FilePath) {
+		file, err := os.Open(result.Result.FilePath)
+		if err != nil {
+			return nil, 0, err
+		}
+		return file, result.Result.FileSize, nil
+	}
+
+	fileURL := fmt.Sprintf("%s/file/bot%s/%s", s.config.TelegramAPIURL, s.botToken, result.Result.FilePath)
+	fileResp, err := s.uploadClient.Get(fileURL)
+	if err != nil {
+		return nil, 0, err
+	}
+	if fileResp.StatusCode != http.StatusOK {
+		fileResp.Body.Close()
+		return nil, 0, fmt.Errorf("failed to download file from Telegram: HTTP %d", fileResp.StatusCode)
+	}
+	size := result.Result.FileSize
+	if fileResp.ContentLength > 0 {
+		size = fileResp.ContentLength
+	}
+	return fileResp.Body, size, nil
 }
 
 func (s *TelegramSender) SendDebugMessage(text string, userID int64) error {

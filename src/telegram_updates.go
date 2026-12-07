@@ -35,6 +35,28 @@ type TelegramEntity struct {
 	URL    string `json:"url"`
 }
 
+type TelegramPhotoSize struct {
+	FileID   string `json:"file_id"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	FileSize int64  `json:"file_size"`
+}
+
+type TelegramFile struct {
+	FileID   string `json:"file_id"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	FileSize int64  `json:"file_size"`
+}
+
+type TelegramMedia struct {
+	Kind        string
+	FileID      string
+	Name        string
+	ContentType string
+	Size        int64
+}
+
 type TelegramMessage struct {
 	MessageID       int              `json:"message_id"`
 	MessageThreadID int              `json:"message_thread_id"`
@@ -48,6 +70,52 @@ type TelegramMessage struct {
 	CaptionEntities []TelegramEntity `json:"caption_entities"`
 	ReplyToMessage  *TelegramMessage `json:"reply_to_message"`
 	MediaGroupID    string           `json:"media_group_id"`
+
+	Photo     []TelegramPhotoSize `json:"photo"`
+	Video     *TelegramFile       `json:"video"`
+	Animation *TelegramFile       `json:"animation"`
+	VideoNote *TelegramFile       `json:"video_note"`
+	Document  *TelegramFile       `json:"document"`
+	Audio     *TelegramFile       `json:"audio"`
+	Voice     *TelegramFile       `json:"voice"`
+	Sticker   *TelegramFile       `json:"sticker"`
+}
+
+func telegramMediaFile(kind string, file *TelegramFile, name, contentType string) *TelegramMedia {
+	media := &TelegramMedia{
+		Kind:        kind,
+		FileID:      file.FileID,
+		Name:        valueOrDefault(file.FileName, name),
+		ContentType: valueOrDefault(file.MimeType, contentType),
+		Size:        file.FileSize,
+	}
+	return media
+}
+
+func (m *TelegramMessage) Media() *TelegramMedia {
+	switch {
+	case len(m.Photo) > 0:
+		largest := m.Photo[0]
+		for _, size := range m.Photo {
+			if size.Width*size.Height > largest.Width*largest.Height {
+				largest = size
+			}
+		}
+		return &TelegramMedia{Kind: "PHOTO", FileID: largest.FileID, Name: "photo.jpg", ContentType: "image/jpeg", Size: largest.FileSize}
+	case m.Video != nil:
+		return telegramMediaFile("VIDEO", m.Video, "video.mp4", "video/mp4")
+	case m.Animation != nil:
+		return telegramMediaFile("VIDEO", m.Animation, "animation.mp4", "video/mp4")
+	case m.VideoNote != nil:
+		return telegramMediaFile("VIDEO", m.VideoNote, "video_note.mp4", "video/mp4")
+	case m.Document != nil:
+		return telegramMediaFile("FILE", m.Document, "file", "application/octet-stream")
+	case m.Audio != nil:
+		return telegramMediaFile("FILE", m.Audio, "audio.mp3", "audio/mpeg")
+	case m.Voice != nil:
+		return telegramMediaFile("FILE", m.Voice, "voice.ogg", "audio/ogg")
+	}
+	return nil
 }
 
 func (m *TelegramMessage) TopicID() int {

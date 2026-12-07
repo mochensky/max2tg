@@ -23,9 +23,13 @@ const (
 	DELETE_MESSAGE       Opcode = 66
 	EDIT_MESSAGE         Opcode = 67
 	SUBSCRIBE_CHAT       Opcode = 75
+	IMAGE_UPLOAD         Opcode = 80
+	VIDEO_UPLOAD         Opcode = 82
 	GET_VIDEO            Opcode = 83
+	FILE_UPLOAD          Opcode = 87
 	GET_FILE             Opcode = 88
 	ON_MESSAGE           Opcode = 128
+	NOTIF_ATTACH         Opcode = 136
 	GET_STORIES          Opcode = 208
 	GET_STORIES_PREVIEWS Opcode = 209
 	SYNC_FOLDERS         Opcode = 272

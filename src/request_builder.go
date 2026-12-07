@@ -132,6 +132,13 @@ func (rb *RequestBuilder) Typing(chatID int, kind string) WebSocketPayload {
 	return rb.buildBaseRequest(TYPING, payload)
 }
 
+func (rb *RequestBuilder) UploadURL(opcode Opcode) WebSocketPayload {
+	payload := orderedMap{
+		{"count", 1},
+	}
+	return rb.buildBaseRequest(opcode, payload)
+}
+
 func nonNilElements(elements []orderedMap) []orderedMap {
 	if elements == nil {
 		return []orderedMap{}

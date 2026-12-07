@@ -33,6 +33,8 @@ type Client struct {
 	openChatID  int
 	hasOpenChat bool
 
+	attachWaiters map[string]chan struct{}
+
 	log *Logger
 
 	mu       sync.RWMutex
@@ -313,8 +315,12 @@ func (c *Client) runEventLoop() {
 			continue
 		}
 
-		if opcode, ok := parseInt(payload["opcode"]); ok && opcode == int(ON_MESSAGE) {
+		opcode, _ := parseInt(payload["opcode"])
+		switch Opcode(opcode) {
+		case ON_MESSAGE:
 			go c.handleMessage(payload)
+		case NOTIF_ATTACH:
+			c.handleAttachNotification(payload)
 		}
 	}
 }
