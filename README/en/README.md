@@ -47,6 +47,7 @@ A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram
 - **Edits and deletions** — edited messages are updated in Telegram, deleted ones are removed or marked with a `[Deleted ...]` label.
 - **System events** — joining a chat, adding and removing members, chat creation.
 - **History sync** — on startup and after reconnection, missed messages are fetched and forwarded.
+- **Lossless queue** — messages of every chat arrive in Telegram strictly in order, and when Telegram limits the bot or is unavailable, they wait in the queue instead of being lost.
 - **Routing** — each MAX chat goes to its own Telegram chat or topic, and for new chats the bot creates topics by itself.
 - **Customizable format** — the look of messages is defined by templates with variables and HTML markup.
 
@@ -324,7 +325,7 @@ download_max_age: 0s
 download_max_size_mb: 0
 download_cleanup_interval: 1h0m0s
 
-# Retries of downloading media from MAX and of Telegram requests
+# Retries of downloading media from MAX and of sending to Telegram, see "Sending queue and Telegram limits"
 media_download_max_retries: 5
 media_download_retry_delay: 1s
 max_retries: 5
@@ -647,6 +648,18 @@ The public Telegram Bot API does not allow bots to send files larger than **50 M
 
 - photos larger than `photo_size_limit_mb` are sent as files;
 - media larger than `file_size_limit_mb` is not downloaded or sent, instead a note with the file size is added to the message, e.g. `[Файл слишком много весит (200.2МБ)]`.
+
+### Sending queue and Telegram limits
+
+Messages of every MAX chat are sent to Telegram through their own queue, strictly in the order they were written. Edits and deletions join the same queue, so they are applied only after the message itself has been sent. Different chats are sent in parallel, and media of the next messages is downloaded in advance while the previous ones are being sent.
+
+The bot keeps to the Telegram limits by itself: no more than 30 messages per second in total, 20 messages per minute to one group and about one message per second to one private chat. If Telegram still answers that there are too many requests (error 429), all accounts that use this bot wait for the time given by Telegram, and then the message is sent again. Such waiting is not counted as a failed attempt.
+
+If Telegram is not available (no network or a server error), the queue waits and repeats the request with a growing pause, starting from `base_retry_delay` and up to one minute, until Telegram answers. `max_retries` only limits retries when media could not be read from MAX: after them the bot requests the media from MAX once again, and if that does not help, sends the text of the message without the media. Messages rejected by Telegram (for example, because of a markup error) are not sent again.
+
+Albums with more than 10 media are split into several, and files are sent as a separate album from photos and videos, as Telegram requires.
+
+The queue is kept in memory. On stop the bot waits until the current message is sent (no longer than 10 seconds), and the remaining messages from MAX will be sent by the history synchronization on the next start.
 
 ### Self-hosted Telegram Bot API
 
