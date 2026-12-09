@@ -1,5 +1,7 @@
 # max2tg
 
+![max2tg](../assets/banner_en.png)
+
 A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram.org). Connects to MAX via WebSocket on behalf of your accounts, just like the web.max.ru web client, forwards messages to Telegram chats and topics in real time and lets you reply from Telegram back to MAX.
 
 ## Contents
@@ -36,6 +38,8 @@ A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram
 - [Project structure](#project-structure)
 
 ## Features
+
+![Forwarding from MAX to Telegram and replying back](../assets/preview_en.png)
 
 **Forwarding from MAX to Telegram**
 
