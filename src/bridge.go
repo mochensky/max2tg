@@ -2,9 +2,11 @@ package src
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,31 +19,36 @@ type Bridge struct {
 	userNames    *SafeMap
 	channelNames *SafeIntMap
 	chatTitles   *SafeIntMap
-	processing   sync.Map
 	pendingCIDs  sync.Map
 
-	telegramQueue chan *TelegramJob
+	queuesMu       sync.Mutex
+	queues         map[int]*maxChatQueue
+	queuedMessages map[int]bool
+
+	telegramMu      sync.Mutex
+	telegramJobs    []*TelegramJob
+	telegramRunning bool
+
+	stopping atomic.Bool
+	active   sync.WaitGroup
 
 	log *Logger
 }
 
 func NewBridge(cfg *Config, db *Database, accountID int64) *Bridge {
-	b := &Bridge{
-		config:        cfg,
-		client:        NewClient(cfg),
-		db:            db,
-		sender:        NewTelegramSender(cfg.TGToken, cfg.ChatRoutes, cfg),
-		accountID:     accountID,
-		userNames:     NewSafeMap(),
-		channelNames:  NewSafeIntMap(),
-		chatTitles:    NewSafeIntMap(),
-		telegramQueue: make(chan *TelegramJob, telegramQueueSize),
-		log:           cfg.Logger("bridge"),
+	return &Bridge{
+		config:         cfg,
+		client:         NewClient(cfg),
+		db:             db,
+		sender:         NewTelegramSender(cfg.TGToken, cfg.ChatRoutes, cfg),
+		accountID:      accountID,
+		userNames:      NewSafeMap(),
+		channelNames:   NewSafeIntMap(),
+		chatTitles:     NewSafeIntMap(),
+		queues:         map[int]*maxChatQueue{},
+		queuedMessages: map[int]bool{},
+		log:            cfg.Logger("bridge"),
 	}
-	if cfg.TelegramToMax.Enabled {
-		go b.runTelegramQueue()
-	}
-	return b
 }
 
 func (b *Bridge) Start() error {
@@ -52,9 +59,9 @@ func (b *Bridge) Start() error {
 	b.sender.AddRoutes(routes)
 	b.sender.CheckAutoTopicsChat()
 
-	b.client.OnMessage(b.processMessage)
-	b.client.OnEdited(b.handleEditedMessage)
-	b.client.OnDeleted(b.handleDeletedMessage)
+	b.client.OnMessage(b.onMaxMessage)
+	b.client.OnEdited(b.onMaxEdited)
+	b.client.OnDeleted(b.onMaxDeleted)
 
 	b.client.OnDisconnected(func(reason string) {
 		b.log.Warnf("Disconnected: %s", reason)
@@ -370,6 +377,23 @@ func (m *mediaSet) add(cfg *Config, list *[]*MediaFile, media *MediaFile) bool {
 	return true
 }
 
+func (b *Bridge) mediaLink(kind string, id int, request func() (string, error)) (string, error) {
+	var err error
+	for attempt := 0; attempt < b.config.MediaDownloadMaxRetries; attempt++ {
+		if attempt > 0 {
+			delay := b.config.MediaDownloadRetryDelay * time.Duration(1<<uint(attempt-1))
+			b.log.Warnf("Retrying link request of %s %d (attempt %d/%d) after %v: %v", kind, id, attempt+1, b.config.MediaDownloadMaxRetries, delay, err)
+			time.Sleep(delay)
+		}
+		var link string
+		if link, err = request(); err == nil {
+			return link, nil
+		}
+	}
+	b.log.Errorf("Failed to get link of %s %d: %v", kind, id, err)
+	return "", err
+}
+
 func (b *Bridge) collectAttachments(message Message, attaches []Attachment, media *mediaSet) {
 	cfg := b.config
 	for _, attach := range attaches {
@@ -386,7 +410,9 @@ func (b *Bridge) collectAttachments(message Message, attaches []Attachment, medi
 				}
 			}
 		case AttachmentTypeFile:
-			url, err := b.client.GetFileLink(attach, message)
+			url, err := b.mediaLink("file", attach.FileID, func() (string, error) {
+				return b.client.GetFileLink(attach, message)
+			})
 			if err == nil {
 				file := DownloadFile(cfg, url, attach.FileID, attach.FileName, attach.FileSize)
 				if IsAudioFile(attach.FileName) {
@@ -400,7 +426,9 @@ func (b *Bridge) collectAttachments(message Message, attaches []Attachment, medi
 				media.add(cfg, &media.images, DownloadPhoto(cfg, attach.BaseURL, attach.PhotoToken, attach.PhotoID))
 			}
 		case AttachmentTypeVideo:
-			url, err := b.client.GetVideoLink(attach, message)
+			url, err := b.mediaLink("video", attach.VideoID, func() (string, error) {
+				return b.client.GetVideoLink(attach, message)
+			})
 			if err == nil {
 				media.add(cfg, &media.videos, DownloadVideo(cfg, url, attach.VideoID))
 			}
@@ -473,54 +501,46 @@ func (b *Bridge) saveMessage(message Message, route *ChatRoute, primary int, par
 	}
 }
 
-func (b *Bridge) processMessage(message Message) {
-	defer func() {
-		if r := recover(); r != nil {
-			b.log.Errorf("PANIC in ProcessMessage (msgID=%d, chatID=%d): %v", message.ID, message.ChatID, r)
-		}
-	}()
+type preparedMessage struct {
+	exists  bool
+	control bool
+	output  string
+	media   *mediaSet
+}
 
-	route := b.sender.FindRoute(message.ChatID)
-	if route == nil {
-		if b.config.AutoTopicsChatID == 0 {
-			return
-		}
-		title := b.resolveChatTitle(message)
-		b.log.Infof("No route for MAX chat %d (%s), creating a new topic", message.ChatID, title)
-		created, err := b.sender.CreateAutoRoute(message.ChatID, title)
-		if err != nil {
-			b.log.Errorf("Failed to create topic for MAX chat %d: %v", message.ChatID, err)
-			return
-		}
-		if err := b.db.SaveChatRoute(b.accountID, *created, title); err != nil {
-			b.log.Errorf("Failed to save route for MAX chat %d: %v", message.ChatID, err)
-		} else {
-			b.log.Infof("Route for MAX chat %d saved to database", message.ChatID)
-		}
-		route = created
+type sendStepKind string
+
+const (
+	sendStepGroup sendStepKind = "media group"
+	sendStepAudio sendStepKind = "audio"
+	sendStepVoice sendStepKind = "voice"
+	sendStepText  sendStepKind = "text"
+)
+
+type sendStep struct {
+	kind     sendStepKind
+	files    []*MediaFile
+	duration int
+	text     string
+	reply    *int
+	hasText  bool
+}
+
+func (b *Bridge) collectMedia(message Message) *mediaSet {
+	media := &mediaSet{}
+	b.collectAttachments(message, message.Attaches, media)
+	if message.ForwardedMessage != nil {
+		b.collectAttachments(message, message.ForwardedMessage.Attaches, media)
+	}
+	return media
+}
+
+func (b *Bridge) prepareMessage(message Message) *preparedMessage {
+	if existing, _ := b.db.MessageByMaxID(b.accountID, int64(message.ID)); existing != nil {
+		return &preparedMessage{exists: true}
 	}
 
-	if message.CID != nil {
-		if _, own := b.pendingCIDs.Load(int64(*message.CID)); own {
-			b.log.Debugf("Message %d was sent from Telegram, skipping", message.ID)
-			return
-		}
-	}
-
-	if _, busy := b.processing.LoadOrStore(message.ID, struct{}{}); busy {
-		b.log.Debugf("Message %d is already being processed, skipping duplicate", message.ID)
-		return
-	}
-	defer b.processing.Delete(message.ID)
-
-	b.log.Debugf("Processing message %d from chat %d (sender %d)", message.ID, message.ChatID, message.SenderID)
-
-	existing, _ := b.db.MessageByMaxID(b.accountID, int64(message.ID))
-	if existing != nil {
-		return
-	}
-
-	b.log.Debugf("Resolving sender contact for message %d", message.ID)
+	b.log.Debugf("Preparing message %d from chat %d (sender %d)", message.ID, message.ChatID, message.SenderID)
 	b.resolveContact(message.SenderID)
 
 	if message.ForwardedMessage != nil && message.ForwardedMessage.SenderID != nil {
@@ -582,9 +602,58 @@ func (b *Bridge) processMessage(message Message) {
 	chatTitle := b.chatTitleResolver(message)
 
 	if controlOutput := b.handleControlMessage(message, chatTitle); controlOutput != "" {
-		tgMsgID, err := b.sender.SendMessage(controlOutput, message.ChatID, nil)
+		return &preparedMessage{control: true, output: controlOutput}
+	}
+
+	media := b.collectMedia(message)
+	senderName := b.userNames.GetOrDefault(strconv.Itoa(message.SenderID), strconv.Itoa(message.SenderID))
+	return &preparedMessage{
+		output: b.buildOutput(message, senderName, nil, media.notes, chatTitle),
+		media:  media,
+	}
+}
+
+func (b *Bridge) messageRoute(message Message) *ChatRoute {
+	if route := b.sender.FindRoute(message.ChatID); route != nil {
+		return route
+	}
+	if b.config.AutoTopicsChatID == 0 {
+		return nil
+	}
+
+	title := b.resolveChatTitle(message)
+	b.log.Infof("No route for MAX chat %d (%s), creating a new topic", message.ChatID, title)
+	created, err := b.sender.CreateAutoRoute(message.ChatID, title)
+	if err != nil {
+		b.log.Errorf("Failed to create topic for MAX chat %d: %v", message.ChatID, err)
+		return nil
+	}
+	if err := b.db.SaveChatRoute(b.accountID, *created, title); err != nil {
+		b.log.Errorf("Failed to save route for MAX chat %d: %v", message.ChatID, err)
+	} else {
+		b.log.Infof("Route for MAX chat %d saved to database", message.ChatID)
+	}
+	return created
+}
+
+func (b *Bridge) deliverMessage(message Message, content *preparedMessage) {
+	if content.exists {
+		return
+	}
+
+	route := b.messageRoute(message)
+	if route == nil {
+		return
+	}
+
+	if existing, _ := b.db.MessageByMaxID(b.accountID, int64(message.ID)); existing != nil {
+		return
+	}
+
+	if content.control {
+		tgMsgID, err := b.sender.SendMessage(content.output, message.ChatID, nil)
 		if err != nil {
-			b.log.Errorf("Failed to send control message to Telegram: %v", err)
+			b.log.Errorf("Failed to send control message %d to Telegram: %v", message.ID, err)
 			return
 		}
 		b.saveMessage(message, route, tgMsgID, nil)
@@ -593,102 +662,140 @@ func (b *Bridge) processMessage(message Message) {
 		return
 	}
 
-	media := &mediaSet{}
-	b.collectAttachments(message, message.Attaches, media)
-	if message.ForwardedMessage != nil {
-		b.collectAttachments(message, message.ForwardedMessage.Attaches, media)
-	}
-	audios, audioDurations, audioFiles := media.audios, media.audioDurations, media.audioFiles
-	files, images, videos := media.files, media.images, media.videos
-
-	senderName := b.userNames.GetOrDefault(strconv.Itoa(message.SenderID), strconv.Itoa(message.SenderID))
-	output := b.buildOutput(message, senderName, nil, media.notes, chatTitle)
-
-	replyToMsgID := b.replyTarget(message, route)
-
-	var tgMsgID int
-	var parts []int
-
-	hasMediaFiles := len(images) > 0 || len(videos) > 0 || len(files) > 0
-	hasAudio := len(audios) > 0
-	hasAudioFiles := len(audioFiles) > 0
-
-	b.log.Debugf("Sending message %d to Telegram (hasMedia=%v, audioCount=%d, audioFileCount=%d)", message.ID, hasMediaFiles, len(audios), len(audioFiles))
-
-	if !hasMediaFiles && !hasAudio && !hasAudioFiles {
-		var err error
-		tgMsgID, err = b.sender.SendMessage(output, message.ChatID, replyToMsgID)
-		if err != nil {
-			b.log.Errorf("Failed to send message to Telegram: %v", err)
-			return
-		}
-	} else {
-		if hasMediaFiles {
-			allFiles := append(append([]*MediaFile{}, images...), append(videos, files...)...)
-			caption := output
-			if hasAudio || hasAudioFiles {
-				caption = ""
-			}
-			mediaGroupIDs, err := b.sender.SendMediaGroup(allFiles, caption, message.ChatID, replyToMsgID)
-			if err != nil {
-				b.log.Errorf("Failed to send media group to Telegram: %v", err)
-				return
-			}
-			if len(mediaGroupIDs) > 0 {
-				tgMsgID = mediaGroupIDs[0]
-			}
-			parts = append(parts, mediaGroupIDs...)
-		}
-
-		if hasAudioFiles {
-			for _, audioFile := range audioFiles {
-				caption := ""
-				if !hasMediaFiles && !hasAudio {
-					caption = output
-				}
-				audioMsgID, err := b.sender.SendAudio(audioFile, caption, message.ChatID, replyToMsgID)
-				if err != nil {
-					b.log.Errorf("Failed to send audio file to Telegram: %v", err)
-					continue
-				}
-				if tgMsgID == 0 {
-					tgMsgID = audioMsgID
-				}
-				parts = append(parts, audioMsgID)
-			}
-		}
-
-		if hasAudio {
-			for i, audio := range audios {
-				dur := 0
-				if i < len(audioDurations) {
-					dur = audioDurations[i]
-				}
-				voiceMsgID, err := b.sender.SendVoice(audio, message.ChatID, replyToMsgID, dur)
-				if err != nil {
-					b.log.Errorf("Failed to send voice to Telegram: %v", err)
-					continue
-				}
-				parts = append(parts, voiceMsgID)
-			}
-		}
-
-		if hasAudio || (hasAudioFiles && hasMediaFiles) {
-			textMsgID, err := b.sender.SendMessage(output, message.ChatID, nil)
-			if err != nil {
-				b.log.Errorf("Failed to send audio caption message to Telegram: %v", err)
-			} else {
-				if tgMsgID == 0 {
-					tgMsgID = textMsgID
-				}
-				parts = append(parts, textMsgID)
-			}
-		}
+	tgMsgID, parts := b.sendContent(message, content, b.replyTarget(message, route))
+	if tgMsgID == 0 && len(parts) == 0 {
+		b.log.Errorf("Message %d was not sent to Telegram", message.ID)
+		return
 	}
 
 	b.saveMessage(message, route, tgMsgID, parts)
 	b.log.Infof("Message %d sent to Telegram with TG ID %d", message.ID, tgMsgID)
 	b.client.MarkAsRead(message)
+}
+
+func (b *Bridge) sendSteps(media *mediaSet, output string, reply *int) []sendStep {
+	var steps []sendStep
+	visual := append(append(append([]*MediaFile{}, media.images...), media.videos...), media.files...)
+	hasVisual := len(visual) > 0
+	hasVoice := len(media.audios) > 0
+	hasAudioFiles := len(media.audioFiles) > 0
+	textPlaced := false
+
+	for _, batch := range b.sender.MediaBatches(visual) {
+		step := sendStep{kind: sendStepGroup, files: batch, reply: reply}
+		if !textPlaced && !hasVoice && !hasAudioFiles {
+			step.text, step.hasText, textPlaced = output, true, true
+		}
+		steps = append(steps, step)
+	}
+
+	for _, file := range media.audioFiles {
+		step := sendStep{kind: sendStepAudio, files: []*MediaFile{file}, reply: reply}
+		if !textPlaced && !hasVisual && !hasVoice {
+			step.text, step.hasText, textPlaced = output, true, true
+		}
+		steps = append(steps, step)
+	}
+
+	for i, file := range media.audios {
+		duration := 0
+		if i < len(media.audioDurations) {
+			duration = media.audioDurations[i]
+		}
+		steps = append(steps, sendStep{kind: sendStepVoice, files: []*MediaFile{file}, duration: duration, reply: reply})
+	}
+
+	if !textPlaced {
+		step := sendStep{kind: sendStepText, text: output, hasText: true}
+		if len(steps) == 0 {
+			step.reply = reply
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+func sameSteps(a, b []sendStep) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].kind != b[i].kind || len(a[i].files) != len(b[i].files) || a[i].hasText != b[i].hasText {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *Bridge) sendStep(chatID int, step sendStep) ([]int, error) {
+	var id int
+	var err error
+	switch step.kind {
+	case sendStepGroup:
+		return b.sender.SendMediaGroup(step.files, step.text, chatID, step.reply)
+	case sendStepAudio:
+		id, err = b.sender.SendAudio(step.files[0], step.text, chatID, step.reply)
+	case sendStepVoice:
+		id, err = b.sender.SendVoice(step.files[0], chatID, step.reply, step.duration)
+	default:
+		id, err = b.sender.SendMessage(step.text, chatID, step.reply)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []int{id}, nil
+}
+
+func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *int) (int, []int) {
+	steps := b.sendSteps(content.media, content.output, reply)
+	b.log.Debugf("Sending message %d to Telegram in %d part(s)", message.ID, len(steps))
+
+	var tgMsgID int
+	var parts []int
+	refreshed := false
+	textSent := false
+	textFailed := false
+
+	for i := range steps {
+		ids, err := b.sendStep(message.ChatID, steps[i])
+		if err != nil && IsMediaReadError(err) && !refreshed {
+			refreshed = true
+			b.log.Warnf("Failed to read media of message %d, requesting it from MAX again: %v", message.ID, err)
+			if fresh := b.sendSteps(b.collectMedia(message), content.output, reply); sameSteps(steps, fresh) {
+				steps = fresh
+				ids, err = b.sendStep(message.ChatID, steps[i])
+			}
+		}
+		if err != nil {
+			b.log.Errorf("Failed to send %s of message %d to Telegram: %v", steps[i].kind, message.ID, err)
+			if steps[i].kind == sendStepText {
+				textFailed = true
+			}
+			continue
+		}
+		if steps[i].hasText {
+			textSent = true
+		}
+		if tgMsgID == 0 && steps[i].kind != sendStepVoice && len(ids) > 0 {
+			tgMsgID = ids[0]
+		}
+		parts = append(parts, ids...)
+	}
+
+	if !textSent && !textFailed {
+		b.log.Warnf("Sending the text of message %d to Telegram without its media", message.ID)
+		textMsgID, err := b.sender.SendMessage(content.output, message.ChatID, reply)
+		if err != nil {
+			b.log.Errorf("Failed to send text of message %d to Telegram: %v", message.ID, err)
+		} else {
+			if tgMsgID == 0 {
+				tgMsgID = textMsgID
+			}
+			parts = append(parts, textMsgID)
+		}
+	}
+
+	return tgMsgID, parts
 }
 
 func hasAttachments(message Message) bool {
@@ -829,6 +936,10 @@ func (b *Bridge) syncChatHistory(chatID int) {
 		return
 	}
 
+	sort.Slice(messages, func(i, j int) bool {
+		return messageBefore(messages[i], messages[j])
+	})
+
 	for _, msg := range messages {
 		if msg.Status == MessageStatusREMOVED {
 			continue
@@ -837,7 +948,7 @@ func (b *Bridge) syncChatHistory(chatID int) {
 		stored, _ := b.db.MessageByMaxID(b.accountID, int64(msg.ID))
 		if stored == nil {
 			b.log.Infof("Found historical message %d, sending to Telegram", msg.ID)
-			b.processMessage(msg)
+			b.enqueueMax(maxEventNew, msg)
 			continue
 		}
 
@@ -848,7 +959,7 @@ func (b *Bridge) syncChatHistory(chatID int) {
 			}
 			if updateTime > stored.EditedAt {
 				b.log.Infof("Message %d was edited, updating in Telegram", msg.ID)
-				b.handleEditedMessage(msg)
+				b.enqueueMax(maxEventEdited, msg)
 			}
 		}
 	}

@@ -1027,8 +1027,8 @@ download_cleanup_interval: %s
 media_download_max_retries: %d
 media_download_retry_delay: %s
 
-# EN: configuration of retries for sending Telegram messages
-# RU: конфигурация повторных попыток отправлять Telegram сообщения
+# EN: configuration of retries for sending Telegram messages, rate limits and unavailability of Telegram are waited out without losing messages, max_retries limits only retries of media that could not be read from MAX
+# RU: конфигурация повторных попыток отправлять Telegram сообщения, ограничения частоты и недоступность Telegram пережидаются без потери сообщений, max_retries ограничивает только повторы медиа, которые не удалось прочитать из MAX
 max_retries: %d
 base_retry_delay: %s
 `,

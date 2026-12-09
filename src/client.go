@@ -318,7 +318,7 @@ func (c *Client) runEventLoop() {
 		opcode, _ := parseInt(payload["opcode"])
 		switch Opcode(opcode) {
 		case ON_MESSAGE:
-			go c.handleMessage(payload)
+			c.handleMessage(payload)
 		case NOTIF_ATTACH:
 			c.handleAttachNotification(payload)
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 )
 
 var appLog = src.NewLogger("app")
+
+const shutdownTimeout = 10 * time.Second
 
 func main() {
 	configPath := "data/config.yml"
@@ -34,8 +37,11 @@ func main() {
 
 	appLog.Infof("Starting %s...", src.GetVersionInfo())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	latestVersion, updateAvailable, err := src.CheckForUpdates(ctx)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	latestVersion, updateAvailable, err := src.CheckForUpdates(updateCtx)
 	cancel()
 
 	if err != nil {
@@ -45,15 +51,6 @@ func main() {
 	} else {
 		appLog.Infof("Application is up to date (%s)", src.AppVersion)
 	}
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		<-stop
-		appLog.Infof("Stopped!")
-		os.Exit(0)
-	}()
 
 	db, err := src.NewDatabase(cfg.DBPath)
 	if err != nil {
@@ -67,6 +64,7 @@ func main() {
 	appLog.Infof("Starting %d account(s)", len(app.Accounts))
 
 	pollers := map[string]*src.TelegramPoller{}
+	var bridges []*src.Bridge
 	for _, account := range app.Accounts {
 		accountID, err := db.Account(account.Name)
 		if err != nil {
@@ -75,6 +73,7 @@ func main() {
 		}
 
 		bridge := src.NewBridge(account, db, accountID)
+		bridges = append(bridges, bridge)
 		if account.TelegramToMax.Enabled {
 			if pollers[account.Bot] == nil {
 				pollers[account.Bot] = src.NewTelegramPoller(app.Bot(account.Bot))
@@ -94,5 +93,19 @@ func main() {
 		go poller.Run()
 	}
 
-	select {}
+	<-ctx.Done()
+	stop()
+	appLog.Infof("Stopping...")
+
+	var wg sync.WaitGroup
+	for _, bridge := range bridges {
+		wg.Add(1)
+		go func(bridge *src.Bridge) {
+			defer wg.Done()
+			bridge.Stop(shutdownTimeout)
+		}(bridge)
+	}
+	wg.Wait()
+
+	appLog.Infof("Stopped!")
 }

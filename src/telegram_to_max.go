@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	telegramQueueSize = 100
 	minTypingDuration = 800 * time.Millisecond
 	maxTypingDuration = 5 * time.Second
 	typingPerRune     = 50 * time.Millisecond
@@ -51,16 +50,34 @@ func typingDuration(text string) time.Duration {
 }
 
 func (b *Bridge) EnqueueTelegram(job *TelegramJob) {
-	select {
-	case b.telegramQueue <- job:
-	default:
-		b.log.Warnf("Queue of Telegram messages is full, message %d skipped", job.Messages[0].MessageID)
+	b.telegramMu.Lock()
+	defer b.telegramMu.Unlock()
+	if b.stopping.Load() {
+		return
+	}
+	b.telegramJobs = append(b.telegramJobs, job)
+	if !b.telegramRunning {
+		b.telegramRunning = true
+		go b.runTelegramQueue()
 	}
 }
 
 func (b *Bridge) runTelegramQueue() {
-	for job := range b.telegramQueue {
+	for {
+		b.telegramMu.Lock()
+		if len(b.telegramJobs) == 0 || b.stopping.Load() {
+			b.telegramRunning = false
+			b.telegramMu.Unlock()
+			return
+		}
+		b.active.Add(1)
+		job := b.telegramJobs[0]
+		b.telegramJobs[0] = nil
+		b.telegramJobs = b.telegramJobs[1:]
+		b.telegramMu.Unlock()
+
 		b.handleTelegramJob(job)
+		b.active.Done()
 	}
 }
 
