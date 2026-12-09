@@ -196,8 +196,8 @@ accounts:
 При успешном старте вы увидите:
 
 ```
-[07.12.2026 12:00:00] [INFO] [app] Starting max2tg 2.0.0...
-[07.12.2026 12:00:00] [INFO] [app] Application is up to date (2.0.0)
+[07.12.2026 12:00:00] [INFO] [app] Starting max2tg 2.1.0...
+[07.12.2026 12:00:00] [INFO] [app] Application is up to date (2.1.0)
 [07.12.2026 12:00:00] [INFO] [app] Starting 1 account(s)
 [07.12.2026 12:00:01] [INFO] [max] [main] Connected to WebSocket
 [07.12.2026 12:00:01] [INFO] [bridge] [main] Connected as Иван (ID: 12345678)
