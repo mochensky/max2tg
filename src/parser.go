@@ -93,6 +93,29 @@ func utf16IndexToPyIndex(text string, utf16Index int) int {
 	return byteOffset
 }
 
+func linkURL(elem map[string]interface{}) string {
+	if elemType, _ := elem["type"].(string); elemType != "LINK" {
+		return ""
+	}
+	attributes, _ := elem["attributes"].(map[string]interface{})
+	url, _ := attributes["url"].(string)
+	return url
+}
+
+func overlapsLink(elements []map[string]interface{}, from, length int) bool {
+	for _, elem := range elements {
+		if linkURL(elem) == "" {
+			continue
+		}
+		linkFrom, _ := parseInt(elem["from"])
+		linkLength, _ := parseInt(elem["length"])
+		if linkFrom < from+length && from < linkFrom+linkLength {
+			return true
+		}
+	}
+	return false
+}
+
 func parseHTMLText(text string, elements []map[string]interface{}) string {
 	if len(elements) == 0 {
 		return html.EscapeString(text)
@@ -134,7 +157,7 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 
 		var tagOpen, tagClose string
 		switch elemType {
-		case "STRONG":
+		case "STRONG", "HEADING":
 			tagOpen = "<b>"
 			tagClose = "</b>"
 		case "EMPHASIZED":
@@ -149,9 +172,14 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 		case "QUOTE":
 			tagOpen = "<blockquote>"
 			tagClose = "</blockquote>"
+		case "MONOSPACED", "CODE":
+			if overlapsLink(elements, startUTF16, lengthUTF16) {
+				continue
+			}
+			tagOpen = "<code>"
+			tagClose = "</code>"
 		case "LINK":
-			attributes, _ := elem["attributes"].(map[string]interface{})
-			url, _ := attributes["url"].(string)
+			url := linkURL(elem)
 			if url == "" {
 				continue
 			}
