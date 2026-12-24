@@ -348,7 +348,7 @@ func closeOpenTags(text string) string {
 			if endIdx != -1 {
 				tagContent := text[i+1 : i+endIdx]
 				tagName := strings.Fields(tagContent)[0]
-				if !strings.HasSuffix(tagContent, "/") && !strings.Contains(tagContent, "/") {
+				if !strings.HasSuffix(tagContent, "/") {
 					openTags = append(openTags, tagName)
 				}
 				i += endIdx + 1

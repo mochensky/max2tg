@@ -2,6 +2,7 @@ package src
 
 import (
 	"html"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -98,14 +99,17 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 	}
 
 	type Event struct {
-		Pos  int
-		Kind string
-		Tag  string
+		Pos   int
+		Other int
+		Index int
+		Kind  string
+		Open  string
+		Close string
 	}
 
 	var events []Event
 
-	for _, elem := range elements {
+	for index, elem := range elements {
 		elemType, ok := elem["type"].(string)
 		if !ok {
 			continue
@@ -124,6 +128,9 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 
 		start := utf16IndexToPyIndex(text, startUTF16)
 		end := utf16IndexToPyIndex(text, startUTF16+lengthUTF16)
+		if start >= end {
+			continue
+		}
 
 		var tagOpen, tagClose string
 		switch elemType {
@@ -142,30 +149,46 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 		case "QUOTE":
 			tagOpen = "<blockquote>"
 			tagClose = "</blockquote>"
+		case "LINK":
+			attributes, _ := elem["attributes"].(map[string]interface{})
+			url, _ := attributes["url"].(string)
+			if url == "" {
+				continue
+			}
+			tagOpen = "<a href=\"" + html.EscapeString(url) + "\">"
+			tagClose = "</a>"
 		default:
 			continue
 		}
 
-		events = append(events, Event{Pos: start, Kind: "open", Tag: tagOpen})
-		events = append(events, Event{Pos: end, Kind: "close", Tag: tagClose})
+		events = append(events, Event{Pos: start, Other: end, Index: index, Kind: "open", Open: tagOpen, Close: tagClose})
+		events = append(events, Event{Pos: end, Other: start, Index: index, Kind: "close"})
 	}
 
 	if len(events) == 0 {
 		return html.EscapeString(text)
 	}
 
-	for i := 0; i < len(events); i++ {
-		for j := i + 1; j < len(events); j++ {
-			if events[j].Pos < events[i].Pos ||
-				(events[j].Pos == events[i].Pos && events[j].Kind == "close" && events[i].Kind == "open") {
-				events[i], events[j] = events[j], events[i]
-			}
+	sort.Slice(events, func(i, j int) bool {
+		a, b := events[i], events[j]
+		if a.Pos != b.Pos {
+			return a.Pos < b.Pos
 		}
-	}
+		if a.Kind != b.Kind {
+			return a.Kind == "close"
+		}
+		if a.Other != b.Other {
+			return a.Other > b.Other
+		}
+		if a.Kind == "close" {
+			return a.Index > b.Index
+		}
+		return a.Index < b.Index
+	})
 
 	var result strings.Builder
 	pos := 0
-	stack := []string{}
+	stack := []Event{}
 
 	for _, event := range events {
 		if event.Pos > pos {
@@ -175,38 +198,26 @@ func parseHTMLText(text string, elements []map[string]interface{}) string {
 		}
 
 		if event.Kind == "open" {
-			result.WriteString(event.Tag)
-			tagName := strings.TrimPrefix(strings.TrimSuffix(event.Tag, ">"), "<")
-			stack = append(stack, tagName)
-		} else {
-			tagName := strings.TrimPrefix(strings.TrimSuffix(event.Tag, ">"), "</")
-			idx := -1
-			for i := len(stack) - 1; i >= 0; i-- {
-				if stack[i] == tagName {
-					idx = i
-					break
-				}
-			}
-			if idx != -1 {
-				for i := len(stack) - 1; i > idx; i-- {
-					result.WriteString("</")
-					result.WriteString(stack[i])
-					result.WriteString(">")
-				}
-				result.WriteString(event.Tag)
-				stack = stack[:idx]
-			}
+			result.WriteString(event.Open)
+			stack = append(stack, event)
+			continue
+		}
+
+		idx := len(stack) - 1
+		for stack[idx].Index != event.Index {
+			idx--
+		}
+		for i := len(stack) - 1; i >= idx; i-- {
+			result.WriteString(stack[i].Close)
+		}
+		stack = append(stack[:idx], stack[idx+1:]...)
+		for _, inner := range stack[idx:] {
+			result.WriteString(inner.Open)
 		}
 	}
 
 	if pos < len(text) {
 		result.WriteString(html.EscapeString(text[pos:]))
-	}
-
-	for i := len(stack) - 1; i >= 0; i-- {
-		result.WriteString("</")
-		result.WriteString(stack[i])
-		result.WriteString(">")
 	}
 
 	return result.String()
