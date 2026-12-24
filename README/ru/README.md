@@ -964,6 +964,7 @@ docker build -t max2tg .
 │   ├── errors.go           - типы ошибок
 │   ├── format.go           - шаблоны сообщений
 │   ├── logger.go           - логирование
+│   ├── max_queue.go        - очередь отправки сообщений из MAX в Telegram
 │   ├── max_send.go         - отправка и правка сообщений в MAX
 │   ├── max_upload.go       - загрузка медиа в MAX
 │   ├── models.go           - структуры данных
@@ -973,6 +974,7 @@ docker build -t max2tg .
 │   ├── request_builder.go  - построение WebSocket-запросов
 │   ├── safemap.go          - потокобезопасные map
 │   ├── sender.go           - запросы к Telegram Bot API
+│   ├── telegram_limiter.go - соблюдение лимитов Telegram
 │   ├── telegram_to_max.go  - отправка сообщений из Telegram в MAX
 │   ├── telegram_updates.go - получение сообщений из Telegram
 │   ├── tzdata.go           - встроенные данные часовых поясов

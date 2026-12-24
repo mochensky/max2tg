@@ -964,6 +964,7 @@ Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `d
 │   ├── errors.go           - error types
 │   ├── format.go           - message templates
 │   ├── logger.go           - logging
+│   ├── max_queue.go        - queue for sending messages from MAX to Telegram
 │   ├── max_send.go         - sending and editing messages in MAX
 │   ├── max_upload.go       - uploading media to MAX
 │   ├── models.go           - data structures
@@ -973,6 +974,7 @@ Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `d
 │   ├── request_builder.go  - building WebSocket requests
 │   ├── safemap.go          - thread-safe maps
 │   ├── sender.go           - Telegram Bot API requests
+│   ├── telegram_limiter.go - keeping to the Telegram limits
 │   ├── telegram_to_max.go  - sending messages from Telegram to MAX
 │   ├── telegram_updates.go - receiving messages from Telegram
 │   ├── tzdata.go           - embedded timezone data
