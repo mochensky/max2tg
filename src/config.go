@@ -369,7 +369,7 @@ func globalKeyInAccount(account *yaml.Node) string {
 }
 
 func checkLegacyConfig(root *yaml.Node) error {
-	legacyErr := fmt.Errorf("config has the format of %s 1.x, convert it with TOOLS/migrate_1.5.0_to_2.0.0.py", AppName)
+	legacyErr := fmt.Errorf("config has the format of %s 1.x, convert it with tools/migrate_1.5.0_to_2.0.0.py", AppName)
 	hasAccounts := false
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i].Value, root.Content[i+1]

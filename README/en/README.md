@@ -797,7 +797,7 @@ The database is shared by all accounts, the data of every account is stored sepa
 > [!WARNING]
 > Version 2.0.0 changes the config format and the database schema. Version 2.0.0 will not start with the old files and will tell you to convert them.
 
-The [`TOOLS/migrate_1.5.0_to_2.0.0.py`](../../TOOLS/migrate_1.5.0_to_2.0.0.py) script converts them. It only needs Python 3 without additional libraries. The script:
+The [`tools/migrate_1.5.0_to_2.0.0.py`](../../tools/migrate_1.5.0_to_2.0.0.py) script converts them. It only needs Python 3 without additional libraries. The script:
 
 - moves the settings into the new format with the `main` account and the `main` bot, keeping all your values and comments;
 - moves the routes into the account and the proxies into the new format;
@@ -981,7 +981,7 @@ Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `d
 │   ├── utils.go            - downloading media from MAX
 │   ├── version.go          - update check
 │   └── versions.go         - automatic update of MAX and browser versions
-├── TOOLS/
+├── tools/
 │   └── migrate_1.5.0_to_2.0.0.py - data migration from 1.5.0
 ├── Dockerfile              - Docker image build
 ├── docker-compose.yml      - running with Docker Compose

@@ -130,7 +130,7 @@ func prepareSchema(db *sql.DB) error {
 		return err
 	}
 	if tables > 0 {
-		return fmt.Errorf("database was created by %s 1.x, migrate it with TOOLS/migrate_1.5.0_to_2.0.0.py", AppName)
+		return fmt.Errorf("database was created by %s 1.x, migrate it with tools/migrate_1.5.0_to_2.0.0.py", AppName)
 	}
 
 	tx, err := db.Begin()
