@@ -556,25 +556,31 @@ func isWebP(file *MediaFile) (bool, error) {
 	return string(header[:4]) == "RIFF" && string(header[8:]) == "WEBP", nil
 }
 
-func (s *TelegramSender) SendSticker(file *MediaFile, maxChatID int) (int, error) {
-	webp, err := isWebP(file)
-	if err != nil {
-		return 0, err
-	}
+func (s *TelegramSender) SendSticker(files []*MediaFile, maxChatID int) (int, error) {
 	var apiErr *TelegramAPIError
-	if webp {
+	for _, file := range files {
+		if !isAnimatedSticker(file) {
+			if webp, err := isWebP(file); err != nil {
+				return 0, err
+			} else if !webp {
+				continue
+			}
+		}
 		id, err := s.sendSingleMedia("sticker", file, "", nil, maxChatID, nil)
 		if !errors.As(err, &apiErr) {
 			return id, err
 		}
-		s.log.Warnf("Telegram did not accept the sticker, sending it as a photo: %v", err)
+		s.log.Warnf("Telegram did not accept the sticker %s: %v", file.Name, err)
 	}
-	id, err := s.sendSingleMedia("photo", file, "", nil, maxChatID, nil)
-	if errors.As(err, &apiErr) {
+
+	if picture := files[len(files)-1]; !isAnimatedSticker(picture) {
+		id, err := s.sendSingleMedia("photo", picture, "", nil, maxChatID, nil)
+		if !errors.As(err, &apiErr) {
+			return id, err
+		}
 		s.log.Warnf("Telegram did not accept the picture of the sticker: %v", err)
-		return s.SendMessage(s.config.Formatter.Sticker(), maxChatID, nil)
 	}
-	return id, err
+	return s.SendMessage(s.config.Formatter.Sticker(), maxChatID, nil)
 }
 
 func (s *TelegramSender) SendPoll(attach Attachment, maxChatID int) (int, error) {

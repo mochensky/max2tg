@@ -71,6 +71,7 @@ type Attachment struct {
 	Message string `json:"message,omitempty"`
 
 	StickerID    int            `json:"sticker_id,omitempty"`
+	AnimationURL string         `json:"animation_url,omitempty"`
 	URL          string         `json:"link,omitempty"`
 	Title        string         `json:"title,omitempty"`
 	Artist       string         `json:"artist,omitempty"`

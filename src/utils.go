@@ -1,6 +1,9 @@
 package src
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,6 +49,13 @@ func SanitizeFilename(name string) string {
 	}
 	return strings.TrimSpace(safe)
 }
+
+const (
+	animatedStickerExt     = ".tgs"
+	animatedStickerSide    = 512
+	animatedStickerMaxSize = 64 * 1024
+	animationMaxSize       = 8 << 20
+)
 
 type MediaFile struct {
 	Name     string
@@ -245,6 +255,67 @@ func DownloadPhoto(cfg *Config, baseURL, photoToken string, photoID int) *MediaF
 		fmt.Sprintf("%s&sig=%s", baseURL, photoToken),
 		cfg.PhotoHeaders,
 		filepath.Join(cfg.DownloadPath, "images", fmt.Sprintf("%d.webp", photoID))))
+}
+
+func isAnimatedSticker(file *MediaFile) bool {
+	return strings.HasSuffix(file.Name, animatedStickerExt)
+}
+
+func animatedSticker(animation []byte) ([]byte, error) {
+	var info struct {
+		TGS    int     `json:"tgs"`
+		Width  float64 `json:"w"`
+		Height float64 `json:"h"`
+	}
+	if err := json.Unmarshal(animation, &info); err != nil {
+		return nil, err
+	}
+	if info.Width != animatedStickerSide || info.Height != animatedStickerSide {
+		return nil, fmt.Errorf("unsupported size %vx%v", info.Width, info.Height)
+	}
+	if info.TGS == 0 {
+		animation = append([]byte(`{"tgs":1,`), bytes.TrimSpace(animation)[1:]...)
+	}
+
+	var packed bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&packed, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := writer.Write(animation); err != nil {
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	if packed.Len() > animatedStickerMaxSize {
+		return nil, fmt.Errorf("animation is too large: %d bytes", packed.Len())
+	}
+	return packed.Bytes(), nil
+}
+
+func DownloadAnimatedSticker(cfg *Config, urlStr string, stickerID int) *MediaFile {
+	source := newMediaSource(cfg, "animated sticker", stickerID, urlStr, cfg.PhotoHeaders, "")
+	reader, err := source.open()
+	if err != nil {
+		source.log.Warnf("%v", err)
+		return nil
+	}
+	defer reader.Close()
+
+	animation, err := io.ReadAll(io.LimitReader(reader, animationMaxSize))
+	if err == nil {
+		animation, err = animatedSticker(animation)
+	}
+	if err != nil {
+		source.log.Warnf("Animation of the sticker %d cannot be sent, using its picture: %v", stickerID, err)
+		return nil
+	}
+	return &MediaFile{
+		Name:   fmt.Sprintf("sticker-%d%s", stickerID, animatedStickerExt),
+		Size:   int64(len(animation)),
+		stream: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(animation)), nil },
+	}
 }
 
 func DownloadSticker(cfg *Config, urlStr string, stickerID int) *MediaFile {

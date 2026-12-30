@@ -62,6 +62,7 @@ func parseExtraAttachment(attachment *Attachment, data map[string]interface{}) {
 	case AttachmentTypeSticker:
 		attachment.StickerID = ParseID(data["stickerId"])
 		attachment.URL = firstString(data, "url", "previewUrl", "firstUrl")
+		attachment.AnimationURL = firstString(data, "lottieUrl")
 	case AttachmentTypeContact:
 		attachment.FirstName = firstString(data, "firstName", "name")
 		attachment.LastName = firstString(data, "lastName")

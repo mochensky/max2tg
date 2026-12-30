@@ -405,7 +405,7 @@ type mediaSet struct {
 	images         []*MediaFile
 	videos         []*MediaFile
 	cards          []Attachment
-	stickers       []*MediaFile
+	stickers       [][]*MediaFile
 	notes          []string
 }
 
@@ -470,11 +470,16 @@ func (b *Bridge) collectAttachments(message Message, attaches []Attachment, medi
 				media.add(cfg, &media.images, DownloadPhoto(cfg, attach.BaseURL, attach.PhotoToken, attach.PhotoID))
 			}
 		case AttachmentTypeSticker:
-			var file *MediaFile
-			if isWebLink(attach.URL) {
-				file = DownloadSticker(cfg, attach.URL, attach.StickerID)
+			var sticker []*MediaFile
+			if isWebLink(attach.AnimationURL) {
+				media.add(cfg, &sticker, DownloadAnimatedSticker(cfg, attach.AnimationURL, attach.StickerID))
 			}
-			if !media.add(cfg, &media.stickers, file) && file == nil {
+			if isWebLink(attach.URL) {
+				media.add(cfg, &sticker, DownloadSticker(cfg, attach.URL, attach.StickerID))
+			}
+			if len(sticker) > 0 {
+				media.stickers = append(media.stickers, sticker)
+			} else {
 				media.notes = append(media.notes, cfg.Formatter.Sticker())
 			}
 		case AttachmentTypeLocation, AttachmentTypePoll:
@@ -744,13 +749,17 @@ func (b *Bridge) sendSteps(media *mediaSet, output richText, reply *int) []sendS
 	var steps []sendStep
 	visual := append(append(append([]*MediaFile{}, media.images...), media.videos...), media.files...)
 	hasVisual := len(visual) > 0
-	hasVoice := len(media.audios) > 0
 	hasAudioFiles := len(media.audioFiles) > 0
-	textPlaced := false
+	textPlaced := len(media.audios) > 0 || hasVisual == hasAudioFiles
+
+	if textPlaced {
+		steps = append(steps, sendStep{kind: sendStepText, content: output, reply: reply, hasText: true})
+		reply = nil
+	}
 
 	for _, batch := range b.sender.MediaBatches(visual) {
 		step := sendStep{kind: sendStepGroup, files: batch, reply: reply}
-		if !textPlaced && !hasVoice && !hasAudioFiles {
+		if !textPlaced {
 			step.content, step.hasText, textPlaced = output, true, true
 		}
 		steps = append(steps, step)
@@ -758,7 +767,7 @@ func (b *Bridge) sendSteps(media *mediaSet, output richText, reply *int) []sendS
 
 	for _, file := range media.audioFiles {
 		step := sendStep{kind: sendStepAudio, files: []*MediaFile{file}, reply: reply}
-		if !textPlaced && !hasVisual && !hasVoice {
+		if !textPlaced {
 			step.content, step.hasText, textPlaced = output, true, true
 		}
 		steps = append(steps, step)
@@ -771,17 +780,8 @@ func (b *Bridge) sendSteps(media *mediaSet, output richText, reply *int) []sendS
 		}
 		steps = append(steps, sendStep{kind: sendStepVoice, files: []*MediaFile{file}, duration: duration, reply: reply})
 	}
-
-	if !textPlaced {
-		step := sendStep{kind: sendStepText, content: output, hasText: true}
-		if len(steps) == 0 {
-			step.reply = reply
-		}
-		steps = append(steps, step)
-	}
-
-	for _, file := range media.stickers {
-		steps = append(steps, sendStep{kind: sendStepSticker, files: []*MediaFile{file}})
+	for _, sticker := range media.stickers {
+		steps = append(steps, sendStep{kind: sendStepSticker, files: sticker})
 	}
 	for _, card := range media.cards {
 		steps = append(steps, sendStep{kind: sendStepCard, card: card})
@@ -815,7 +815,7 @@ func (b *Bridge) sendStep(chatID int, step sendStep) ([]int, error) {
 	case sendStepVoice:
 		id, err = b.sender.SendVoice(step.files[0], chatID, step.reply, step.duration)
 	case sendStepSticker:
-		id, err = b.sender.SendSticker(step.files[0], chatID)
+		id, err = b.sender.SendSticker(step.files, chatID)
 	case sendStepCard:
 		switch step.card.Type {
 		case AttachmentTypeLocation:
