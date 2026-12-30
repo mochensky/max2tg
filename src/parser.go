@@ -265,6 +265,8 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if event, ok := attachData["event"].(string); ok {
 			attachment.Event = event
 		}
+		attachment.Title = firstString(attachData, "title")
+		attachment.Message = firstString(attachData, "message", "shortMessage")
 		if userIds, ok := attachData["userIds"].([]interface{}); ok {
 			for _, uid := range userIds {
 				parsedID := ParseID(uid)

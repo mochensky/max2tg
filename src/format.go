@@ -33,6 +33,10 @@ const (
 	DefaultEventLeaveTemplate  = `{{.Actor}} покинул(-а) чат`
 	DefaultEventCreateTemplate = `{{.Actor}} создал(-а) новый чат`
 
+	DefaultEventRenameTemplate = `{{.Actor}} изменил(-а) название чата на "{{.Title}}"`
+	DefaultEventPhotoTemplate  = `{{.Actor}} изменил(-а) фото чата`
+	DefaultEventPinTemplate    = `{{.Actor}} закрепил(-а) сообщение`
+
 	DefaultDeletedTemplate      = `[Удалено {{.DeleteTime}}]`
 	DefaultSendFailedTemplate   = `Не удалось отправить сообщение в MAX: {{.Error}}`
 	DefaultFileTooLargeTemplate = `[Файл слишком много весит ({{.Size}})]`
@@ -50,6 +54,9 @@ type EventsFormatConfig struct {
 	Remove string `yaml:"remove"`
 	Leave  string `yaml:"leave"`
 	Create string `yaml:"create"`
+	Rename string `yaml:"rename"`
+	Photo  string `yaml:"photo"`
+	Pin    string `yaml:"pin"`
 }
 
 type DebugFormatConfig struct {
@@ -124,6 +131,7 @@ type EventTextData struct {
 	User  string
 	Users string
 	Count int
+	Title string
 }
 
 type Formatter struct {
@@ -139,6 +147,9 @@ type Formatter struct {
 	eventRemove     *template.Template
 	eventLeave      *template.Template
 	eventCreate     *template.Template
+	eventRename     *template.Template
+	eventPhoto      *template.Template
+	eventPin        *template.Template
 	deleted         *template.Template
 	fileTooLarge    *template.Template
 	sendFailed      *template.Template
@@ -204,6 +215,9 @@ func NewFormatter(cfg *MessageFormatConfig, loc *time.Location) (*Formatter, err
 		{"events.remove", cfg.Events.Remove, DefaultEventRemoveTemplate, &f.eventRemove},
 		{"events.leave", cfg.Events.Leave, DefaultEventLeaveTemplate, &f.eventLeave},
 		{"events.create", cfg.Events.Create, DefaultEventCreateTemplate, &f.eventCreate},
+		{"events.rename", cfg.Events.Rename, DefaultEventRenameTemplate, &f.eventRename},
+		{"events.photo", cfg.Events.Photo, DefaultEventPhotoTemplate, &f.eventPhoto},
+		{"events.pin", cfg.Events.Pin, DefaultEventPinTemplate, &f.eventPin},
 		{"deleted", cfg.Deleted, DefaultDeletedTemplate, &f.deleted},
 		{"file_too_large", cfg.FileTooLarge, DefaultFileTooLargeTemplate, &f.fileTooLarge},
 		{"send_failed", cfg.SendFailed, DefaultSendFailedTemplate, &f.sendFailed},
@@ -275,6 +289,12 @@ func (f *Formatter) EventText(event string, data EventTextData) string {
 		return f.render(f.eventLeave, data)
 	case "new":
 		return f.render(f.eventCreate, data)
+	case "title":
+		return f.render(f.eventRename, data)
+	case "icon":
+		return f.render(f.eventPhoto, data)
+	case "pin":
+		return f.render(f.eventPin, data)
 	}
 	return ""
 }

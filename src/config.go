@@ -919,8 +919,8 @@ message_format:
   message: |-
 %s
 
-  # EN: system event (joining, adding and removing participants, creating a chat)
-  # RU: системное событие (вступление, добавление и удаление участников, создание чата)
+  # EN: system event (joining, adding and removing participants, creating a chat, a new title or photo, pinning)
+  # RU: системное событие (вступление, добавление и удаление участников, создание чата, новое название или фото, закрепление)
   event: |-
 %s
 
@@ -932,6 +932,9 @@ message_format:
     remove: %s
     leave: %s
     create: %s
+    rename: %s
+    photo: %s
+    pin: %s
 
   # EN: reply to a message deleted in MAX when its text is no longer known (with save_deleted: true)
   # RU: ответ на сообщение, удалённое в MAX, если его текст уже неизвестен (при save_deleted: true)
@@ -1059,6 +1062,9 @@ base_retry_delay: %s
 		yamlQuote(DefaultEventRemoveTemplate),
 		yamlQuote(DefaultEventLeaveTemplate),
 		yamlQuote(DefaultEventCreateTemplate),
+		yamlQuote(DefaultEventRenameTemplate),
+		yamlQuote(DefaultEventPhotoTemplate),
+		yamlQuote(DefaultEventPinTemplate),
 		yamlQuote(DefaultDeletedTemplate),
 		yamlQuote(DefaultFileTooLargeTemplate),
 		yamlQuote(DefaultSendFailedTemplate),

@@ -68,6 +68,8 @@ type Attachment struct {
 	Event   string `json:"event,omitempty"`
 	UserIDs []int  `json:"user_ids,omitempty"`
 	UserID  *int   `json:"user_id,omitempty"`
+	Message string `json:"message,omitempty"`
+	Title   string `json:"title,omitempty"`
 }
 
 type Channel struct {

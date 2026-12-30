@@ -200,27 +200,21 @@ func (b *Bridge) buildOutput(message Message, senderName string, deletionTime *i
 	return f.Message(data)
 }
 
-func (b *Bridge) handleControlMessage(message Message, chatTitle func() string) string {
-	if len(message.Attaches) == 0 {
-		return ""
-	}
-
-	var controlAttach *Attachment
+func controlAttachment(message Message) *Attachment {
 	for i := range message.Attaches {
-		attach := message.Attaches[i]
-		if attach.Type == AttachmentTypeControl {
-			controlAttach = &attach
-			break
+		if message.Attaches[i].Type == AttachmentTypeControl {
+			return &message.Attaches[i]
 		}
 	}
+	return nil
+}
+
+func (b *Bridge) handleControlMessage(message Message, chatTitle func() string) string {
+	controlAttach := controlAttachment(message)
 	if controlAttach == nil {
 		return ""
 	}
-
 	event := controlAttach.Event
-	if event == "" || (event != "add" && event != "joinByLink" && event != "remove" && event != "leave" && event != "new") {
-		return ""
-	}
 
 	f := b.config.Formatter
 
@@ -228,7 +222,12 @@ func (b *Bridge) handleControlMessage(message Message, chatTitle func() string) 
 		return EscapeHTML(b.userNames.GetOrDefault(strconv.Itoa(uid), strconv.Itoa(uid)))
 	}
 
-	data := EventTextData{Actor: getName(message.SenderID)}
+	data := EventTextData{}
+	if message.SenderID != 0 {
+		data.Actor = getName(message.SenderID)
+	} else {
+		data.Actor = chatTitle()
+	}
 
 	switch event {
 	case "joinByLink":
@@ -256,10 +255,17 @@ func (b *Bridge) handleControlMessage(message Message, chatTitle func() string) 
 		data.Users = f.JoinList(names)
 		data.Count = len(names)
 
-	case "leave", "new":
+	case "leave", "new", "title", "icon", "pin":
 		data.User = data.Actor
 		data.Users = data.Actor
 		data.Count = 1
+		data.Title = EscapeHTML(controlAttach.Title)
+
+	default:
+		if controlAttach.Message == "" {
+			return ""
+		}
+		return f.Event(NewEventData(f, GetMessageTime(message), message.ChatID, EscapeHTML(controlAttach.Message), chatTitle))
 	}
 
 	text := f.EventText(event, data)
@@ -350,6 +356,21 @@ func (b *Bridge) resolveChatTitle(message Message) string {
 		b.log.Warnf("Failed to save chat %d: %v", message.ChatID, err)
 	}
 	return title
+}
+
+func (b *Bridge) updateChatTitle(message Message) {
+	control := controlAttachment(message)
+	if control == nil || control.Event != "title" || control.Title == "" {
+		return
+	}
+	b.chatTitles.Set(message.ChatID, control.Title)
+	record := Chat{ID: message.ChatID, Title: control.Title}
+	if chat := b.client.GetChat(message.ChatID); chat != nil {
+		record.Type = chat.Type
+	}
+	if err := b.db.SaveChat(b.accountID, record); err != nil {
+		b.log.Warnf("Failed to save chat %d: %v", message.ChatID, err)
+	}
 }
 
 func (b *Bridge) chatTitleResolver(message Message) func() string {
@@ -607,6 +628,10 @@ func (b *Bridge) prepareMessage(message Message) *preparedMessage {
 	if controlOutput := b.handleControlMessage(message, chatTitle); controlOutput != "" {
 		return &preparedMessage{control: true, output: controlOutput}
 	}
+	if control := controlAttachment(message); control != nil && message.Text == "" {
+		b.log.Debugf("System event %q of message %d is not forwarded", control.Event, message.ID)
+		return &preparedMessage{exists: true}
+	}
 
 	media := b.collectMedia(message)
 	senderName := b.userNames.GetOrDefault(strconv.Itoa(message.SenderID), strconv.Itoa(message.SenderID))
@@ -660,6 +685,7 @@ func (b *Bridge) deliverMessage(message Message, content *preparedMessage) {
 			return
 		}
 		b.saveMessage(message, route, tgMsgID, nil)
+		b.updateChatTitle(message)
 		b.log.Infof("Control message %d saved with TG ID %d", message.ID, tgMsgID)
 		b.client.MarkAsRead(message)
 		return
