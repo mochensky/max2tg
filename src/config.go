@@ -62,15 +62,15 @@ const (
 	DefaultTelegramTyping    = true
 	DefaultShowOnline        = false
 
-	DefaultUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36"
-	DefaultSecChUA         = `"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"`
+	DefaultUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 YaBrowser/26.12.1.2556 Safari/537.36"
+	DefaultSecChUA         = `"Chromium";v="159", "Not/A)Brand";v="8", "YaBrowser";v="26.12", "Yowser";v="2.5"`
 	DefaultSecChUAPlatform = `"Windows"`
 	DefaultAcceptLanguage  = "ru,en;q=0.9"
 	DefaultLocale          = "ru"
 	DefaultDeviceLocale    = "ru"
 	DefaultOSVersion       = "Windows"
-	DefaultDeviceName      = "Yandex Browser 26.11.2.1267"
-	DefaultUAAppVersion    = "26.12.1"
+	DefaultDeviceName      = "Yandex Browser 26.12.1.2556"
+	DefaultUAAppVersion    = "26.12.10"
 	DefaultScreen          = "1080x1920 1.0x"
 	DefaultUATimezone      = "Europe/Moscow"
 
@@ -122,9 +122,11 @@ var legacyDefaults = map[string][]string{
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 YaBrowser/26.3.0.0 Safari/537.36",
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 YaBrowser/26.3.3.886 Safari/537.36",
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 YaBrowser/26.8.3.1016 Safari/537.36",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36",
 	},
-	"app_version": {"26.4.3", "26.4.7", "26.5.8", "26.9.9"},
-	"device_name": {"YandexBrowser"},
+	"app_version": {"26.4.3", "26.4.7", "26.5.8", "26.9.9", "26.12.1"},
+	"device_name": {"YandexBrowser", "Yandex Browser 26.11.2.1267"},
+	"sec_ch_ua":   {`"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"`},
 	"screen":      {"1920x1080 1.0x"},
 	"video_headers": {`Accept: video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5
 Accept-Language: ru-RU,ru;q=0.5
