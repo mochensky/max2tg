@@ -89,6 +89,8 @@
 
 - `max2tg-linux-amd64` - Linux (x86-64)
 - `max2tg-linux-arm64` - Linux (ARM64)
+- `max2tg-macos-arm64` - macOS (Apple Silicon)
+- `max2tg-macos-amd64` - macOS (Intel)
 - `max2tg-windows-amd64.exe` - Windows
 
 ### Вариант 2: Собрать из исходников
@@ -120,6 +122,14 @@ go build -o max2tg .
 ```bash
 chmod +x max2tg-linux-amd64
 ./max2tg-linux-amd64
+```
+
+**macOS:** сборка не подписана Apple, поэтому перед первым запуском снимите с файла карантин. На Mac с Intel замените `arm64` на `amd64`:
+
+```bash
+xattr -d com.apple.quarantine max2tg-macos-arm64
+chmod +x max2tg-macos-arm64
+./max2tg-macos-arm64
 ```
 
 **Windows:** запускайте через командную строку, а не двойным кликом, иначе окно закроется сразу после завершения и вы не увидите сообщений:

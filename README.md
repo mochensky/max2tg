@@ -49,7 +49,7 @@
 
 ## Быстрый старт
 
-Готовые сборки для Windows и Linux можно скачать на странице [релизов](https://github.com/mochensky/max2tg/releases/latest).
+Готовые сборки для Windows, Linux и macOS можно скачать на странице [релизов](https://github.com/mochensky/max2tg/releases/latest).
 
 Или соберите проект вручную:
 

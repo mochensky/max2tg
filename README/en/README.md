@@ -89,6 +89,8 @@ Go to the [releases page](https://github.com/mochensky/max2tg/releases/latest) a
 
 - `max2tg-linux-amd64` - Linux (x86-64)
 - `max2tg-linux-arm64` - Linux (ARM64)
+- `max2tg-macos-arm64` - macOS (Apple Silicon)
+- `max2tg-macos-amd64` - macOS (Intel)
 - `max2tg-windows-amd64.exe` - Windows
 
 ### Option 2: Build from source
@@ -120,6 +122,14 @@ On the first run the program creates the configuration files and exits.
 ```bash
 chmod +x max2tg-linux-amd64
 ./max2tg-linux-amd64
+```
+
+**macOS:** the binary is not signed by Apple, so remove the quarantine from the file before the first run. On an Intel Mac replace `arm64` with `amd64`:
+
+```bash
+xattr -d com.apple.quarantine max2tg-macos-arm64
+chmod +x max2tg-macos-arm64
+./max2tg-macos-arm64
 ```
 
 **Windows:** run it from the command line rather than by double-clicking, otherwise the window closes right after the program exits and you will not see the messages:
