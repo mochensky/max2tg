@@ -43,9 +43,9 @@ A bridge between [MAX](https://max.ru) messenger and [Telegram](https://telegram
 
 **Forwarding from MAX to Telegram**
 
-- **All message types** - formatted text, photos, videos, files, audio, voice messages, forwarded messages and replies.
+- **All message types** - formatted text, photos, videos, files, audio, voice messages, forwarded messages and replies, as well as stickers, contacts, locations, polls, calls and bot buttons with links.
 - **Edits and deletions** - edited messages are updated in Telegram, deleted ones are removed or marked with a `[Deleted ...]` label.
-- **System events** - joining a chat, adding and removing members, chat creation.
+- **System events** - joining a chat, adding and removing members, chat creation, a new title or photo, pinning a message.
 - **History sync** - on startup and after reconnection, missed messages are fetched and forwarded.
 - **Lossless queue** - messages of every chat arrive in Telegram strictly in order, and when Telegram limits the bot or is unavailable, they wait in the queue instead of being lost.
 - **Routing** - each MAX chat goes to its own Telegram chat or topic, and for new chats the bot creates topics by itself.
@@ -565,6 +565,27 @@ message_format:
     remove: '{{.Actor}} удалил(-а) {{.Users}} из чата'
     leave: '{{.Actor}} покинул(-а) чат'
     create: '{{.Actor}} создал(-а) новый чат'
+    rename: '{{.Actor}} изменил(-а) название чата на "{{.Title}}"'
+    photo: '{{.Actor}} изменил(-а) фото чата'
+    pin: '{{.Actor}} закрепил(-а) сообщение'
+
+  # Texts for attachments that are not sent as media, sticker and poll_text are used only when Telegram did not accept the sticker or the poll
+  attachments:
+    sticker: '[Стикер]'
+    contact: 'Контакт: {{.Name}}{{if .Phone}}, {{.Phone}}{{end}}'
+    location: '[Геопозиция]'
+    poll: '[Опрос]'
+    poll_text: |-
+      Опрос: {{.Title}}{{range .Answers}}
+      - {{.}}{{end}}
+    music: 'Музыка: {{if .Artist}}{{.Artist}} - {{end}}{{.Title}}'
+    call: '{{if .Video}}Видеозвонок{{else}}Звонок{{end}}{{if .Missed}} без ответа{{end}}{{if .URL}}: {{.URL}}{{end}}'
+    link: '<a href="{{.URL}}">{{.Title}}</a>'
+    story_reply: '[Ответ на историю]'
+    unsupported: '[Вложение не поддерживается, откройте его в MAX]'
+
+  # Reply to a deleted message when its text is no longer known
+  deleted: '[Удалено {{.DeleteTime}}]'
 
   # Note about a file that exceeds the Telegram size limit
   file_too_large: '[Файл слишком много весит ({{.Size}})]'
@@ -609,7 +630,15 @@ message_format:
 | Template | Variables |
 |---|---|
 | `event` | `{{.Time}}`, `{{.Timestamp}}`, `{{.ChatTitle}}`, `{{.ChatID}}`, `{{.Text}}` - event text from `events` |
-| `events` | `{{.Actor}}` - who performed the action, `{{.User}}` - the first member, `{{.Users}}` - all members joined with separators, `{{.Count}}` - number of members |
+| `events` | `{{.Actor}}` - who performed the action, `{{.User}}` - the first member, `{{.Users}}` - all members joined with separators, `{{.Count}}` - number of members, `{{.Title}}` - the new chat title (in `rename`) |
+| `attachments.contact` | `{{.Name}}`, `{{.Phone}}` |
+| `attachments.location` | `{{.Latitude}}`, `{{.Longitude}}` |
+| `attachments.poll`, `attachments.poll_text` | `{{.Title}}`, `{{.Answers}}` - list of answers |
+| `attachments.music` | `{{.Title}}`, `{{.Artist}}` |
+| `attachments.call` | `{{.Video}}` - whether it is a video call, `{{.Missed}}` - whether it was not answered, `{{.URL}}` - link to the call |
+| `attachments.link` | `{{.Title}}`, `{{.URL}}` |
+| `attachments.unsupported` | `{{.Type}}` |
+| `deleted` | `{{.DeleteTime}}`, `{{.Timestamp}}` |
 | `file_too_large` | `{{.Size}}`, `{{.Bytes}}` |
 | `send_failed` | `{{.Error}}` |
 | `topic_title` | `{{.Title}}`, `{{.ChatID}}` |
@@ -633,6 +662,24 @@ message_format:
 If a template has a syntax error, the bot reports it at startup and does not start.
 
 ## Media and Telegram limits
+
+### Other attachments
+
+Other attachments are carried over with what Telegram has for them, the rest is added to the text of the message. A sticker, a poll, a location and a contact card are sent right after the message with the name and time. The texts are configured in the `message_format.attachments` section.
+
+| In MAX | In Telegram |
+|---|---|
+| a sticker | a sticker without animation, or a picture if Telegram did not accept it |
+| a location | a note in the text and a point on the map |
+| a contact | the name and phone in the text, and a contact card too if the phone is known |
+| a poll | a Telegram poll with the same answers, or text if Telegram did not accept it. Votes in MAX and Telegram are not linked |
+| music, a call, a reply to a story | text |
+| a link preview | the link, if it is not in the text of the message |
+| bot buttons with links | the same buttons under the message, or links in the text under an album. Other buttons are not carried over |
+
+### Deleted messages
+
+With `save_deleted: true` a message deleted in MAX stays in Telegram with a note about the time of deletion. For some deletions MAX sends only the message IDs, so the bot remembers the last 3000 messages of the account. If the text of the message is no longer in memory, for example after a restart, the bot replies to it with a note from the `message_format.deleted` template instead of editing it. With `save_deleted: false` the message is deleted from Telegram.
 
 ### Saving media to disk
 
@@ -715,15 +762,15 @@ The bot introduces itself to MAX as the web client in Yandex Browser: the connec
 ```yaml
 user_agent:
   auto_update: true
-  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 YaBrowser/26.11.2.1267 Safari/537.36"
-  sec_ch_ua: '"Chromium";v="158", "Not.A/Brand";v="24", "YaBrowser";v="26.11", "Yowser";v="2.5"'
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 YaBrowser/26.12.1.2556 Safari/537.36"
+  sec_ch_ua: '"Chromium";v="159", "Not/A)Brand";v="8", "YaBrowser";v="26.12", "Yowser";v="2.5"'
   sec_ch_ua_platform: '"Windows"'
   accept_language: "ru,en;q=0.9"
   locale: "ru"
   device_locale: "ru"
   os_version: "Windows"
-  device_name: "Yandex Browser 26.11.2.1267"
-  app_version: "26.12.1"
+  device_name: "Yandex Browser 26.12.1.2556"
+  app_version: "26.12.10"
   screen: "1080x1920 1.0x"
   timezone: "Europe/Moscow"
 ```
@@ -964,6 +1011,7 @@ Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `d
 
 ```
 ├── src/
+│   ├── attachments.go      - stickers, contacts, polls and other attachments
 │   ├── bridge.go           - forwarding of messages from MAX to Telegram
 │   ├── cleanup.go          - download folder cleanup
 │   ├── client.go           - MAX client
