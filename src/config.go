@@ -15,7 +15,7 @@ import (
 const (
 	AppName            = "max2tg"
 	DefaultAccountName = "main"
-	AppVersion         = "2.2.0"
+	AppVersion         = "2.3.0"
 
 	DefaultEnvPath = "data/.env"
 	DefaultDBPath  = "data/database.db"

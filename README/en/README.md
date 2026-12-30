@@ -206,8 +206,8 @@ See [Chat routes](#chat-routes) for details.
 On a successful start you will see:
 
 ```
-[07.12.2026 12:00:00] [INFO] [app] Starting max2tg 2.2.0...
-[07.12.2026 12:00:00] [INFO] [app] Application is up to date (2.2.0)
+[07.12.2026 12:00:00] [INFO] [app] Starting max2tg 2.3.0...
+[07.12.2026 12:00:00] [INFO] [app] Application is up to date (2.3.0)
 [07.12.2026 12:00:00] [INFO] [app] Starting 1 account(s)
 [07.12.2026 12:00:01] [INFO] [max] [main] Connected to WebSocket
 [07.12.2026 12:00:01] [INFO] [bridge] [main] Connected as John (ID: 12345678)
