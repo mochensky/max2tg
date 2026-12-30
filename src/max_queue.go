@@ -166,18 +166,35 @@ func (b *Bridge) onMaxMessage(message Message) {
 		}
 	}
 	if b.routedChat(message.ChatID) {
+		b.recent.Add(message)
 		b.enqueueMax(maxEventNew, message)
 	}
 }
 
 func (b *Bridge) onMaxEdited(message Message) {
 	if b.routedChat(message.ChatID) {
+		b.recent.Add(message)
 		b.enqueueMax(maxEventEdited, message)
 	}
 }
 
 func (b *Bridge) onMaxDeleted(message Message) {
 	if b.routedChat(message.ChatID) {
+		b.enqueueMax(maxEventDeleted, message)
+	}
+}
+
+func (b *Bridge) onMaxDeletedIDs(chatID int, messageIDs []int) {
+	if !b.routedChat(chatID) {
+		return
+	}
+	for _, id := range messageIDs {
+		message, known := b.recent.Get(id)
+		if !known {
+			message = Message{ID: id, ChatID: chatID}
+		}
+		message.Status = MessageStatusREMOVED
+		message.UpdateTime = nil
 		b.enqueueMax(maxEventDeleted, message)
 	}
 }

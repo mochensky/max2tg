@@ -17,6 +17,7 @@ type Client struct {
 
 	messageHandlers         []func(Message)
 	deletedHandlers         []func(Message)
+	deletedIDsHandlers      []func(chatID int, messageIDs []int)
 	editedHandlers          []func(Message)
 	beforeReconnectHandlers []func(string)
 	afterReconnectHandlers  []func()
@@ -75,6 +76,12 @@ func (c *Client) OnDeleted(handler func(Message)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deletedHandlers = append(c.deletedHandlers, handler)
+}
+
+func (c *Client) OnDeletedIDs(handler func(chatID int, messageIDs []int)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deletedIDsHandlers = append(c.deletedIDsHandlers, handler)
 }
 
 func (c *Client) OnEdited(handler func(Message)) {
@@ -319,6 +326,8 @@ func (c *Client) runEventLoop() {
 		switch Opcode(opcode) {
 		case ON_MESSAGE:
 			c.handleMessage(payload)
+		case ON_MESSAGES_DELETE:
+			c.handleMessagesDelete(payload)
 		case NOTIF_ATTACH:
 			c.handleAttachNotification(payload)
 		}
@@ -357,6 +366,34 @@ func (c *Client) handleMessage(messageData map[string]interface{}) {
 		for _, handler := range c.deletedHandlers {
 			handler(msg)
 		}
+	}
+}
+
+func (c *Client) handleMessagesDelete(data map[string]interface{}) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.log.Errorf("PANIC in handleMessagesDelete: %v", r)
+		}
+	}()
+	payload, _ := data["payload"].(map[string]interface{})
+	if payload == nil || ParseID(payload["postId"]) != 0 {
+		return
+	}
+
+	chat, _ := payload["chat"].(map[string]interface{})
+	chatID := ParseID(chat["id"])
+	items, _ := payload["messageIds"].([]interface{})
+	messageIDs := make([]int, 0, len(items))
+	for _, item := range items {
+		if id := ParseID(item); id != 0 {
+			messageIDs = append(messageIDs, id)
+		}
+	}
+	if len(messageIDs) == 0 {
+		return
+	}
+	for _, handler := range c.deletedIDsHandlers {
+		handler(chatID, messageIDs)
 	}
 }
 

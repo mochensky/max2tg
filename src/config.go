@@ -933,6 +933,10 @@ message_format:
     leave: %s
     create: %s
 
+  # EN: reply to a message deleted in MAX when its text is no longer known (with save_deleted: true)
+  # RU: ответ на сообщение, удалённое в MAX, если его текст уже неизвестен (при save_deleted: true)
+  deleted: %s
+
   # EN: note about a file that exceeds the Telegram size limit
   # RU: пометка о файле, превышающем ограничение Telegram по размеру
   file_too_large: %s
@@ -1055,6 +1059,7 @@ base_retry_delay: %s
 		yamlQuote(DefaultEventRemoveTemplate),
 		yamlQuote(DefaultEventLeaveTemplate),
 		yamlQuote(DefaultEventCreateTemplate),
+		yamlQuote(DefaultDeletedTemplate),
 		yamlQuote(DefaultFileTooLargeTemplate),
 		yamlQuote(DefaultSendFailedTemplate),
 		yamlQuote(DefaultTopicTitleTemplate),

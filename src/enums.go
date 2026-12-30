@@ -30,6 +30,7 @@ const (
 	GET_FILE             Opcode = 88
 	ON_MESSAGE           Opcode = 128
 	NOTIF_ATTACH         Opcode = 136
+	ON_MESSAGES_DELETE   Opcode = 142
 	GET_STORIES          Opcode = 208
 	GET_STORIES_PREVIEWS Opcode = 209
 	SYNC_FOLDERS         Opcode = 272

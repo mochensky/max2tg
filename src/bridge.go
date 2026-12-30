@@ -20,6 +20,7 @@ type Bridge struct {
 	channelNames *SafeIntMap
 	chatTitles   *SafeIntMap
 	pendingCIDs  sync.Map
+	recent       *RecentMessages
 
 	queuesMu       sync.Mutex
 	queues         map[int]*maxChatQueue
@@ -45,6 +46,7 @@ func NewBridge(cfg *Config, db *Database, accountID int64) *Bridge {
 		userNames:      NewSafeMap(),
 		channelNames:   NewSafeIntMap(),
 		chatTitles:     NewSafeIntMap(),
+		recent:         NewRecentMessages(),
 		queues:         map[int]*maxChatQueue{},
 		queuedMessages: map[int]bool{},
 		log:            cfg.Logger("bridge"),
@@ -62,6 +64,7 @@ func (b *Bridge) Start() error {
 	b.client.OnMessage(b.onMaxMessage)
 	b.client.OnEdited(b.onMaxEdited)
 	b.client.OnDeleted(b.onMaxDeleted)
+	b.client.OnDeletedIDs(b.onMaxDeletedIDs)
 
 	b.client.OnDisconnected(func(reason string) {
 		b.log.Warnf("Disconnected: %s", reason)
@@ -887,6 +890,10 @@ func (b *Bridge) handleDeletedMessage(message Message) {
 		return
 	}
 
+	if stored.DeletedAt != 0 {
+		return
+	}
+
 	if stored.Direction == DirectionTelegramToMax {
 		if b.config.SaveDeleted {
 			b.db.MarkMessageDeleted(stored.ID, time.Now().Unix())
@@ -904,17 +911,27 @@ func (b *Bridge) handleDeletedMessage(message Message) {
 		return
 	}
 
+	deletionTimestamp := time.Now().UnixMilli()
+	if message.UpdateTime != nil {
+		deletionTimestamp = *message.UpdateTime
+	}
+
+	if message.Time == nil {
+		if _, err := b.sender.SendMessage(b.config.Formatter.DeletedMessage(deletionTimestamp), message.ChatID, &tgMsgID); err != nil {
+			b.log.Errorf("Failed to report deleted message %d in Telegram: %v", message.ID, err)
+			return
+		}
+		b.db.MarkMessageDeleted(stored.ID, deletionTimestamp)
+		b.log.Infof("Message %d marked as deleted (reply with marker)", message.ID)
+		return
+	}
+
 	b.resolveContact(message.SenderID)
 	if message.ForwardedMessage != nil && message.ForwardedMessage.SenderID != nil {
 		b.resolveContact(*message.ForwardedMessage.SenderID)
 	}
 
 	senderName := b.userNames.GetOrDefault(strconv.Itoa(message.SenderID), strconv.Itoa(message.SenderID))
-
-	deletionTimestamp := time.Now().Unix()
-	if message.UpdateTime != nil {
-		deletionTimestamp = *message.UpdateTime
-	}
 
 	output := b.buildOutput(message, senderName, &deletionTimestamp, nil, b.chatTitleResolver(message))
 
@@ -944,6 +961,7 @@ func (b *Bridge) syncChatHistory(chatID int) {
 		if msg.Status == MessageStatusREMOVED {
 			continue
 		}
+		b.recent.Add(msg)
 
 		stored, _ := b.db.MessageByMaxID(b.accountID, int64(msg.ID))
 		if stored == nil {

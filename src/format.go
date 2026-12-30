@@ -33,6 +33,7 @@ const (
 	DefaultEventLeaveTemplate  = `{{.Actor}} покинул(-а) чат`
 	DefaultEventCreateTemplate = `{{.Actor}} создал(-а) новый чат`
 
+	DefaultDeletedTemplate      = `[Удалено {{.DeleteTime}}]`
 	DefaultSendFailedTemplate   = `Не удалось отправить сообщение в MAX: {{.Error}}`
 	DefaultFileTooLargeTemplate = `[Файл слишком много весит ({{.Size}})]`
 	DefaultTopicTitleTemplate   = `{{.Title}}`
@@ -65,6 +66,7 @@ type MessageFormatConfig struct {
 	Message           string             `yaml:"message"`
 	Event             string             `yaml:"event"`
 	Events            EventsFormatConfig `yaml:"events"`
+	Deleted           string             `yaml:"deleted"`
 	FileTooLarge      string             `yaml:"file_too_large"`
 	SendFailed        string             `yaml:"send_failed"`
 	TopicTitle        string             `yaml:"topic_title"`
@@ -137,6 +139,7 @@ type Formatter struct {
 	eventRemove     *template.Template
 	eventLeave      *template.Template
 	eventCreate     *template.Template
+	deleted         *template.Template
 	fileTooLarge    *template.Template
 	sendFailed      *template.Template
 	topicTitle      *template.Template
@@ -201,6 +204,7 @@ func NewFormatter(cfg *MessageFormatConfig, loc *time.Location) (*Formatter, err
 		{"events.remove", cfg.Events.Remove, DefaultEventRemoveTemplate, &f.eventRemove},
 		{"events.leave", cfg.Events.Leave, DefaultEventLeaveTemplate, &f.eventLeave},
 		{"events.create", cfg.Events.Create, DefaultEventCreateTemplate, &f.eventCreate},
+		{"deleted", cfg.Deleted, DefaultDeletedTemplate, &f.deleted},
 		{"file_too_large", cfg.FileTooLarge, DefaultFileTooLargeTemplate, &f.fileTooLarge},
 		{"send_failed", cfg.SendFailed, DefaultSendFailedTemplate, &f.sendFailed},
 		{"topic_title", cfg.TopicTitle, DefaultTopicTitleTemplate, &f.topicTitle},
@@ -273,6 +277,13 @@ func (f *Formatter) EventText(event string, data EventTextData) string {
 		return f.render(f.eventCreate, data)
 	}
 	return ""
+}
+
+func (f *Formatter) DeletedMessage(timestamp int64) string {
+	return f.render(f.deleted, struct {
+		DeleteTime string
+		Timestamp  int64
+	}{f.FormatTime(timestamp), timestamp / 1000})
 }
 
 func (f *Formatter) FileTooLarge(size int64) string {
