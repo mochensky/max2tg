@@ -73,6 +73,14 @@ const (
 	AttachmentTypeUnsupported AttachmentType = "unsupported"
 )
 
+const (
+	AttachmentsWithSender     = "with_sender"
+	AttachmentsOnlyAttachment = "only_attachment"
+	AttachmentsOnlyNote       = "only_note"
+)
+
+const videoTypeNote = 1
+
 type ChatType string
 
 const (

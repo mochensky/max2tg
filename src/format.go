@@ -37,11 +37,13 @@ const (
 	DefaultEventPhotoTemplate  = `{{.Actor}} изменил(-а) фото чата`
 	DefaultEventPinTemplate    = `{{.Actor}} закрепил(-а) сообщение`
 
-	DefaultAttachmentStickerTemplate  = `[Стикер]`
-	DefaultAttachmentContactTemplate  = `Контакт: {{.Name}}{{if .Phone}}, {{.Phone}}{{end}}`
-	DefaultAttachmentLocationTemplate = `[Геопозиция]`
-	DefaultAttachmentPollTemplate     = `[Опрос]`
-	DefaultAttachmentPollTextTemplate = `Опрос: {{.Title}}{{range .Answers}}
+	DefaultAttachmentStickerTemplate   = `[Стикер]`
+	DefaultAttachmentVoiceTemplate     = `[Голосовое сообщение]`
+	DefaultAttachmentVideoNoteTemplate = `[Видеосообщение]`
+	DefaultAttachmentContactTemplate   = `Контакт: {{.Name}}{{if .Phone}}, {{.Phone}}{{end}}`
+	DefaultAttachmentLocationTemplate  = `[Геопозиция]`
+	DefaultAttachmentPollTemplate      = `[Опрос]`
+	DefaultAttachmentPollTextTemplate  = `Опрос: {{.Title}}{{range .Answers}}
 - {{.}}{{end}}`
 	DefaultAttachmentMusicTemplate       = `Музыка: {{if .Artist}}{{.Artist}} - {{end}}{{.Title}}`
 	DefaultAttachmentCallTemplate        = `{{if .Video}}Видеозвонок{{else}}Звонок{{end}}{{if .Missed}} без ответа{{end}}{{if .URL}}: {{.URL}}{{end}}`
@@ -73,6 +75,8 @@ type EventsFormatConfig struct {
 
 type AttachmentsFormatConfig struct {
 	Sticker     string `yaml:"sticker"`
+	Voice       string `yaml:"voice"`
+	VideoNote   string `yaml:"video_note"`
 	Contact     string `yaml:"contact"`
 	Location    string `yaml:"location"`
 	Poll        string `yaml:"poll"`
@@ -165,6 +169,7 @@ type Formatter struct {
 	timeFormat        string
 	listSeparator     string
 	listLastSeparator string
+	noteOnly          bool
 
 	message         *template.Template
 	event           *template.Template
@@ -177,6 +182,8 @@ type Formatter struct {
 	eventPhoto      *template.Template
 	eventPin        *template.Template
 	sticker         *template.Template
+	voice           *template.Template
+	videoNote       *template.Template
 	contact         *template.Template
 	locationNote    *template.Template
 	poll            *template.Template
@@ -255,6 +262,8 @@ func NewFormatter(cfg *MessageFormatConfig, loc *time.Location) (*Formatter, err
 		{"events.photo", cfg.Events.Photo, DefaultEventPhotoTemplate, &f.eventPhoto},
 		{"events.pin", cfg.Events.Pin, DefaultEventPinTemplate, &f.eventPin},
 		{"attachments.sticker", cfg.Attachments.Sticker, DefaultAttachmentStickerTemplate, &f.sticker},
+		{"attachments.voice", cfg.Attachments.Voice, DefaultAttachmentVoiceTemplate, &f.voice},
+		{"attachments.video_note", cfg.Attachments.VideoNote, DefaultAttachmentVideoNoteTemplate, &f.videoNote},
 		{"attachments.contact", cfg.Attachments.Contact, DefaultAttachmentContactTemplate, &f.contact},
 		{"attachments.location", cfg.Attachments.Location, DefaultAttachmentLocationTemplate, &f.locationNote},
 		{"attachments.poll", cfg.Attachments.Poll, DefaultAttachmentPollTemplate, &f.poll},

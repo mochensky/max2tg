@@ -257,6 +257,12 @@ func DownloadPhoto(cfg *Config, baseURL, photoToken string, photoID int) *MediaF
 		filepath.Join(cfg.DownloadPath, "images", fmt.Sprintf("%d.webp", photoID))))
 }
 
+func DownloadGIF(cfg *Config, urlStr string, photoID int) *MediaFile {
+	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "GIF", photoID, urlStr,
+		cfg.VideoHeaders,
+		filepath.Join(cfg.DownloadPath, "videos", fmt.Sprintf("gif-%d.mp4", photoID))))
+}
+
 func isAnimatedSticker(file *MediaFile) bool {
 	return strings.HasSuffix(file.Name, animatedStickerExt)
 }

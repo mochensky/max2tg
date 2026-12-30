@@ -42,6 +42,7 @@ type Attachment struct {
 	Type AttachmentType `json:"type"`
 
 	PreviewData *string `json:"preview_data,omitempty"`
+	MP4URL      string  `json:"mp4_url,omitempty"`
 	BaseURL     string  `json:"base_url,omitempty"`
 	PhotoToken  string  `json:"photo_token,omitempty"`
 	PhotoID     int     `json:"photo_id,omitempty"`
@@ -223,10 +224,11 @@ type Config struct {
 	DownloadMaxSizeMB       int           `yaml:"download_max_size_mb"`
 	DownloadCleanupInterval time.Duration `yaml:"download_cleanup_interval"`
 
-	Timezone             string `yaml:"timezone"`
-	SyncHistoryDepth     int    `yaml:"sync_history_depth"`
-	SaveDeleted          bool   `yaml:"save_deleted"`
-	TruncateLongMessages bool   `yaml:"truncate_long_messages"`
+	Timezone                  string `yaml:"timezone"`
+	SyncHistoryDepth          int    `yaml:"sync_history_depth"`
+	SaveDeleted               bool   `yaml:"save_deleted"`
+	TruncateLongMessages      bool   `yaml:"truncate_long_messages"`
+	AttachmentsWithoutCaption string `yaml:"attachments_without_caption"`
 
 	AutoTopicsChatID int64       `yaml:"auto_topics_chat_id"`
 	ChatRoutes       []ChatRoute `yaml:"chats"`

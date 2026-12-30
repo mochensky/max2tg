@@ -506,7 +506,7 @@ func (s *TelegramSender) sendText(text string, buttons [][]LinkButton, maxChatID
 	return result.MessageID, nil
 }
 
-func (s *TelegramSender) sendCard(method string, params map[string]interface{}, maxChatID int) (int, error) {
+func (s *TelegramSender) sendCard(method string, params map[string]interface{}, maxChatID int, replyToMessageID *int) (int, error) {
 	route := s.FindRoute(maxChatID)
 	if route == nil {
 		return 0, fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
@@ -516,6 +516,9 @@ func (s *TelegramSender) sendCard(method string, params map[string]interface{}, 
 	if route.TelegramTopicID > 0 {
 		params["message_thread_id"] = route.TelegramTopicID
 	}
+	if replyToMessageID != nil {
+		params["reply_parameters"] = replyParameters(*replyToMessageID)
+	}
 
 	var result sentMessage
 	if err := s.call(telegramRequest{method: method, chatID: route.TelegramChatID, cost: 1, params: params}, &result); err != nil {
@@ -524,14 +527,14 @@ func (s *TelegramSender) sendCard(method string, params map[string]interface{}, 
 	return result.MessageID, nil
 }
 
-func (s *TelegramSender) SendLocation(attach Attachment, maxChatID int) (int, error) {
+func (s *TelegramSender) SendLocation(attach Attachment, maxChatID int, replyToMessageID *int) (int, error) {
 	return s.sendCard("sendLocation", map[string]interface{}{
 		"latitude":  attach.Latitude,
 		"longitude": attach.Longitude,
-	}, maxChatID)
+	}, maxChatID, replyToMessageID)
 }
 
-func (s *TelegramSender) SendContact(attach Attachment, maxChatID int) (int, error) {
+func (s *TelegramSender) SendContact(attach Attachment, maxChatID int, replyToMessageID *int) (int, error) {
 	firstName := attach.FirstName
 	if firstName == "" {
 		firstName = attach.Phone
@@ -540,7 +543,17 @@ func (s *TelegramSender) SendContact(attach Attachment, maxChatID int) (int, err
 	if attach.LastName != "" {
 		params["last_name"] = attach.LastName
 	}
-	return s.sendCard("sendContact", params, maxChatID)
+	return s.sendCard("sendContact", params, maxChatID, replyToMessageID)
+}
+
+func (s *TelegramSender) SendVideoNote(file *MediaFile, maxChatID int, replyToMessageID *int) (int, error) {
+	id, err := s.sendSingleMedia("videoNote", file, "", nil, maxChatID, replyToMessageID)
+	var apiErr *TelegramAPIError
+	if errors.As(err, &apiErr) {
+		s.log.Warnf("Telegram did not accept the video message, sending it as a video: %v", err)
+		return s.sendSingleMedia("video", file, "", nil, maxChatID, replyToMessageID)
+	}
+	return id, err
 }
 
 func isWebP(file *MediaFile) (bool, error) {
@@ -556,7 +569,7 @@ func isWebP(file *MediaFile) (bool, error) {
 	return string(header[:4]) == "RIFF" && string(header[8:]) == "WEBP", nil
 }
 
-func (s *TelegramSender) SendSticker(files []*MediaFile, maxChatID int) (int, error) {
+func (s *TelegramSender) SendSticker(files []*MediaFile, maxChatID int, replyToMessageID *int) (int, error) {
 	var apiErr *TelegramAPIError
 	for _, file := range files {
 		if !isAnimatedSticker(file) {
@@ -566,7 +579,7 @@ func (s *TelegramSender) SendSticker(files []*MediaFile, maxChatID int) (int, er
 				continue
 			}
 		}
-		id, err := s.sendSingleMedia("sticker", file, "", nil, maxChatID, nil)
+		id, err := s.sendSingleMedia("sticker", file, "", nil, maxChatID, replyToMessageID)
 		if !errors.As(err, &apiErr) {
 			return id, err
 		}
@@ -574,16 +587,16 @@ func (s *TelegramSender) SendSticker(files []*MediaFile, maxChatID int) (int, er
 	}
 
 	if picture := files[len(files)-1]; !isAnimatedSticker(picture) {
-		id, err := s.sendSingleMedia("photo", picture, "", nil, maxChatID, nil)
+		id, err := s.sendSingleMedia("photo", picture, "", nil, maxChatID, replyToMessageID)
 		if !errors.As(err, &apiErr) {
 			return id, err
 		}
 		s.log.Warnf("Telegram did not accept the picture of the sticker: %v", err)
 	}
-	return s.SendMessage(s.config.Formatter.Sticker(), maxChatID, nil)
+	return s.SendMessage(s.config.Formatter.Sticker(), maxChatID, replyToMessageID)
 }
 
-func (s *TelegramSender) SendPoll(attach Attachment, maxChatID int) (int, error) {
+func (s *TelegramSender) SendPoll(attach Attachment, maxChatID int, replyToMessageID *int) (int, error) {
 	options := make([]map[string]string, len(attach.Answers))
 	for i, answer := range attach.Answers {
 		options[i] = map[string]string{"text": answer}
@@ -595,15 +608,15 @@ func (s *TelegramSender) SendPoll(attach Attachment, maxChatID int) (int, error)
 		"allows_multiple_answers": attach.PollSettings&pollMultipleAnswers != 0,
 		"is_closed":               attach.PollSettings&pollClosed != 0,
 	}
-	id, err := s.sendCard("sendPoll", params, maxChatID)
+	id, err := s.sendCard("sendPoll", params, maxChatID, replyToMessageID)
 	if isTelegramError(err, "non-anonymous") {
 		params["is_anonymous"] = true
-		id, err = s.sendCard("sendPoll", params, maxChatID)
+		id, err = s.sendCard("sendPoll", params, maxChatID, replyToMessageID)
 	}
 	var apiErr *TelegramAPIError
 	if errors.As(err, &apiErr) {
 		s.log.Warnf("Telegram did not accept the poll, sending it as text: %v", err)
-		return s.SendMessage(s.config.Formatter.PollText(attach), maxChatID, nil)
+		return s.SendMessage(s.config.Formatter.PollText(attach), maxChatID, replyToMessageID)
 	}
 	return id, err
 }
@@ -727,7 +740,11 @@ func (s *TelegramSender) sendSingleMedia(kind string, file *MediaFile, caption s
 			if len(buttons) > 0 {
 				writer.WriteField("reply_markup", string(markup))
 			}
-			return writeMediaPart(writer, kind, file)
+			field := kind
+			if kind == "videoNote" {
+				field = "video_note"
+			}
+			return writeMediaPart(writer, field, file)
 		},
 	}, &result)
 	if err != nil {

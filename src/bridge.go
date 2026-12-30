@@ -406,6 +406,7 @@ type mediaSet struct {
 	videos         []*MediaFile
 	cards          []Attachment
 	stickers       [][]*MediaFile
+	videoNotes     []*MediaFile
 	notes          []string
 }
 
@@ -441,6 +442,9 @@ func (b *Bridge) mediaLink(kind string, id int, request func() (string, error)) 
 func (b *Bridge) collectAttachments(message Message, attaches []Attachment, media *mediaSet) {
 	cfg := b.config
 	for _, attach := range attaches {
+		if cfg.AttachmentsWithoutCaption == AttachmentsOnlyNote && withoutCaption(attach) {
+			continue
+		}
 		switch attach.Type {
 		case AttachmentTypeAudio:
 			if attach.AudioURL != "" {
@@ -466,6 +470,9 @@ func (b *Bridge) collectAttachments(message Message, attaches []Attachment, medi
 				}
 			}
 		case AttachmentTypePhoto:
+			if isWebLink(attach.MP4URL) && media.add(cfg, &media.videos, DownloadGIF(cfg, attach.MP4URL, attach.PhotoID)) {
+				continue
+			}
 			if attach.BaseURL != "" && attach.PhotoToken != "" {
 				media.add(cfg, &media.images, DownloadPhoto(cfg, attach.BaseURL, attach.PhotoToken, attach.PhotoID))
 			}
@@ -493,7 +500,11 @@ func (b *Bridge) collectAttachments(message Message, attaches []Attachment, medi
 				return b.client.GetVideoLink(attach, message)
 			})
 			if err == nil {
-				media.add(cfg, &media.videos, DownloadVideo(cfg, url, attach.VideoID))
+				target := &media.videos
+				if withoutCaption(attach) {
+					target = &media.videoNotes
+				}
+				media.add(cfg, target, DownloadVideo(cfg, url, attach.VideoID))
 			}
 		}
 	}
@@ -574,12 +585,13 @@ type preparedMessage struct {
 type sendStepKind string
 
 const (
-	sendStepGroup   sendStepKind = "media group"
-	sendStepAudio   sendStepKind = "audio"
-	sendStepVoice   sendStepKind = "voice"
-	sendStepText    sendStepKind = "text"
-	sendStepCard    sendStepKind = "card"
-	sendStepSticker sendStepKind = "sticker"
+	sendStepGroup     sendStepKind = "media group"
+	sendStepAudio     sendStepKind = "audio"
+	sendStepVoice     sendStepKind = "voice"
+	sendStepText      sendStepKind = "text"
+	sendStepCard      sendStepKind = "card"
+	sendStepSticker   sendStepKind = "sticker"
+	sendStepVideoNote sendStepKind = "video message"
 )
 
 type sendStep struct {
@@ -745,14 +757,20 @@ func (b *Bridge) deliverMessage(message Message, content *preparedMessage) {
 	b.client.MarkAsRead(message)
 }
 
-func (b *Bridge) sendSteps(media *mediaSet, output richText, reply *int) []sendStep {
+func (b *Bridge) withoutSender(message Message) bool {
+	return b.config.AttachmentsWithoutCaption == AttachmentsOnlyAttachment && onlyWithoutCaption(message)
+}
+
+func (b *Bridge) sendSteps(message Message, media *mediaSet, output richText, reply *int) []sendStep {
 	var steps []sendStep
 	visual := append(append(append([]*MediaFile{}, media.images...), media.videos...), media.files...)
 	hasVisual := len(visual) > 0
 	hasAudioFiles := len(media.audioFiles) > 0
-	textPlaced := len(media.audios) > 0 || hasVisual == hasAudioFiles
+	textPlaced := len(media.audios)+len(media.videoNotes) > 0 || hasVisual == hasAudioFiles
 
-	if textPlaced {
+	separate := len(media.audios) + len(media.videoNotes) + len(media.stickers) + len(media.cards)
+	skipText := separate > 0 && len(media.notes) == 0 && b.withoutSender(message)
+	if textPlaced && !skipText {
 		steps = append(steps, sendStep{kind: sendStepText, content: output, reply: reply, hasText: true})
 		reply = nil
 	}
@@ -780,11 +798,14 @@ func (b *Bridge) sendSteps(media *mediaSet, output richText, reply *int) []sendS
 		}
 		steps = append(steps, sendStep{kind: sendStepVoice, files: []*MediaFile{file}, duration: duration, reply: reply})
 	}
+	for _, file := range media.videoNotes {
+		steps = append(steps, sendStep{kind: sendStepVideoNote, files: []*MediaFile{file}, reply: reply})
+	}
 	for _, sticker := range media.stickers {
-		steps = append(steps, sendStep{kind: sendStepSticker, files: sticker})
+		steps = append(steps, sendStep{kind: sendStepSticker, files: sticker, reply: reply})
 	}
 	for _, card := range media.cards {
-		steps = append(steps, sendStep{kind: sendStepCard, card: card})
+		steps = append(steps, sendStep{kind: sendStepCard, card: card, reply: reply})
 	}
 	return steps
 }
@@ -815,15 +836,17 @@ func (b *Bridge) sendStep(chatID int, step sendStep) ([]int, error) {
 	case sendStepVoice:
 		id, err = b.sender.SendVoice(step.files[0], chatID, step.reply, step.duration)
 	case sendStepSticker:
-		id, err = b.sender.SendSticker(step.files, chatID)
+		id, err = b.sender.SendSticker(step.files, chatID, step.reply)
+	case sendStepVideoNote:
+		id, err = b.sender.SendVideoNote(step.files[0], chatID, step.reply)
 	case sendStepCard:
 		switch step.card.Type {
 		case AttachmentTypeLocation:
-			id, err = b.sender.SendLocation(step.card, chatID)
+			id, err = b.sender.SendLocation(step.card, chatID, step.reply)
 		case AttachmentTypePoll:
-			id, err = b.sender.SendPoll(step.card, chatID)
+			id, err = b.sender.SendPoll(step.card, chatID, step.reply)
 		default:
-			id, err = b.sender.SendContact(step.card, chatID)
+			id, err = b.sender.SendContact(step.card, chatID, step.reply)
 		}
 	default:
 		id, err = b.sender.SendRichMessage(step.content, chatID, step.reply)
@@ -835,7 +858,7 @@ func (b *Bridge) sendStep(chatID int, step sendStep) ([]int, error) {
 }
 
 func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *int) (int, []int) {
-	steps := b.sendSteps(content.media, content.output, reply)
+	steps := b.sendSteps(message, content.media, content.output, reply)
 	b.log.Debugf("Sending message %d to Telegram in %d part(s)", message.ID, len(steps))
 
 	var tgMsgID int
@@ -849,7 +872,7 @@ func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *i
 		if err != nil && IsMediaReadError(err) && !refreshed {
 			refreshed = true
 			b.log.Warnf("Failed to read media of message %d, requesting it from MAX again: %v", message.ID, err)
-			if fresh := b.sendSteps(b.collectMedia(message), content.output, reply); sameSteps(steps, fresh) {
+			if fresh := b.sendSteps(message, b.collectMedia(message), content.output, reply); sameSteps(steps, fresh) {
 				steps = fresh
 				ids, err = b.sendStep(message.ChatID, steps[i])
 			}
@@ -864,13 +887,13 @@ func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *i
 		if steps[i].hasText {
 			textSent = true
 		}
-		if tgMsgID == 0 && steps[i].kind != sendStepVoice && steps[i].kind != sendStepCard && steps[i].kind != sendStepSticker && len(ids) > 0 {
+		if tgMsgID == 0 && steps[i].hasText && len(ids) > 0 {
 			tgMsgID = ids[0]
 		}
 		parts = append(parts, ids...)
 	}
 
-	if !textSent && !textFailed {
+	if !textSent && !textFailed && (len(parts) == 0 || !b.withoutSender(message)) {
 		b.log.Warnf("Sending the text of message %d to Telegram without its media", message.ID)
 		textMsgID, err := b.sender.SendRichMessage(content.output, message.ChatID, reply)
 		if err != nil {
@@ -915,6 +938,14 @@ func (b *Bridge) handleEditedMessage(message Message) {
 
 	if stored.Direction == DirectionTelegramToMax {
 		b.log.Debugf("Edited message %d was sent from Telegram, skipping", message.ID)
+		return
+	}
+
+	if b.withoutSender(message) {
+		b.log.Debugf("Edited message %d has no text in Telegram, skipping", message.ID)
+		if message.UpdateTime != nil {
+			b.db.MarkMessageEdited(stored.ID, *message.UpdateTime)
+		}
 		return
 	}
 
@@ -1001,7 +1032,7 @@ func (b *Bridge) handleDeletedMessage(message Message) {
 		deletionTimestamp = *message.UpdateTime
 	}
 
-	if message.Time == nil {
+	if message.Time == nil || b.withoutSender(message) {
 		if _, err := b.sender.SendMessage(b.config.Formatter.DeletedMessage(deletionTimestamp), message.ChatID, &tgMsgID); err != nil {
 			b.log.Errorf("Failed to report deleted message %d in Telegram: %v", message.ID, err)
 			return

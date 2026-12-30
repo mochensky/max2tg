@@ -288,6 +288,9 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if baseUrl, ok := attachData["baseUrl"].(string); ok {
 			attachment.BaseURL = baseUrl
 		}
+		if mp4URL, ok := attachData["mp4Url"].(string); ok {
+			attachment.MP4URL = mp4URL
+		}
 		if photoToken, ok := attachData["photoToken"].(string); ok {
 			attachment.PhotoToken = photoToken
 		}

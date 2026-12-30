@@ -41,10 +41,11 @@ const (
 	DefaultDownloadMaxSizeMB       = 0
 	DefaultDownloadCleanupInterval = 1 * time.Hour
 
-	DefaultTimezone             = "Europe/Moscow"
-	DefaultSyncHistoryDepth     = 30
-	DefaultSaveDeleted          = true
-	DefaultTruncateLongMessages = true
+	DefaultTimezone                  = "Europe/Moscow"
+	DefaultSyncHistoryDepth          = 30
+	DefaultSaveDeleted               = true
+	DefaultTruncateLongMessages      = true
+	DefaultAttachmentsWithoutCaption = AttachmentsWithSender
 
 	DefaultMaxRetries     = 5
 	DefaultBaseRetryDelay = 1 * time.Second
@@ -164,35 +165,36 @@ var envReferencePattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 func newDefaultConfig(path string) *Config {
 	return &Config{
-		Path:                    path,
-		Log:                     LogConfig{Path: DefaultLogPath},
-		EnvPath:                 DefaultEnvPath,
-		DBPath:                  DefaultDBPath,
-		DownloadPath:            DefaultDownloadPath,
-		SaveMedia:               DefaultSaveMedia,
-		DownloadMaxAge:          DefaultDownloadMaxAge,
-		DownloadMaxSizeMB:       DefaultDownloadMaxSizeMB,
-		DownloadCleanupInterval: DefaultDownloadCleanupInterval,
-		Timezone:                DefaultTimezone,
-		SyncHistoryDepth:        DefaultSyncHistoryDepth,
-		SaveDeleted:             DefaultSaveDeleted,
-		TruncateLongMessages:    DefaultTruncateLongMessages,
-		MaxRetries:              DefaultMaxRetries,
-		BaseRetryDelay:          DefaultBaseRetryDelay,
-		MediaDownloadMaxRetries: DefaultMediaDownloadMaxRetries,
-		MediaDownloadRetryDelay: DefaultMediaDownloadRetryDelay,
-		PingTimeout:             DefaultPingTimeout,
-		AuthRetryInterval:       DefaultAuthRetryInterval,
-		ClientEmulation:         DefaultClientEmulation,
-		GhostMode:               DefaultGhostMode,
-		ReadMessages:            DefaultReadMessages,
-		ReadMessagesDelay:       DefaultReadMessagesDelay,
-		TelegramToMax:           TelegramToMaxConfig{Enabled: DefaultTelegramToMax, Typing: DefaultTelegramTyping, ShowOnline: DefaultShowOnline},
-		VideoHeaders:            DefaultVideoHeaders,
-		AudioHeaders:            DefaultAudioHeaders,
-		PhotoHeaders:            DefaultPhotoHeaders,
-		FileHeaders:             DefaultFileHeaders,
-		UserAgent:               defaultUserAgentConfig(),
+		Path:                      path,
+		Log:                       LogConfig{Path: DefaultLogPath},
+		EnvPath:                   DefaultEnvPath,
+		DBPath:                    DefaultDBPath,
+		DownloadPath:              DefaultDownloadPath,
+		SaveMedia:                 DefaultSaveMedia,
+		DownloadMaxAge:            DefaultDownloadMaxAge,
+		DownloadMaxSizeMB:         DefaultDownloadMaxSizeMB,
+		DownloadCleanupInterval:   DefaultDownloadCleanupInterval,
+		Timezone:                  DefaultTimezone,
+		SyncHistoryDepth:          DefaultSyncHistoryDepth,
+		SaveDeleted:               DefaultSaveDeleted,
+		TruncateLongMessages:      DefaultTruncateLongMessages,
+		AttachmentsWithoutCaption: DefaultAttachmentsWithoutCaption,
+		MaxRetries:                DefaultMaxRetries,
+		BaseRetryDelay:            DefaultBaseRetryDelay,
+		MediaDownloadMaxRetries:   DefaultMediaDownloadMaxRetries,
+		MediaDownloadRetryDelay:   DefaultMediaDownloadRetryDelay,
+		PingTimeout:               DefaultPingTimeout,
+		AuthRetryInterval:         DefaultAuthRetryInterval,
+		ClientEmulation:           DefaultClientEmulation,
+		GhostMode:                 DefaultGhostMode,
+		ReadMessages:              DefaultReadMessages,
+		ReadMessagesDelay:         DefaultReadMessagesDelay,
+		TelegramToMax:             TelegramToMaxConfig{Enabled: DefaultTelegramToMax, Typing: DefaultTelegramTyping, ShowOnline: DefaultShowOnline},
+		VideoHeaders:              DefaultVideoHeaders,
+		AudioHeaders:              DefaultAudioHeaders,
+		PhotoHeaders:              DefaultPhotoHeaders,
+		FileHeaders:               DefaultFileHeaders,
+		UserAgent:                 defaultUserAgentConfig(),
 	}
 }
 
@@ -512,12 +514,22 @@ func normalizeConfig(cfg *Config) error {
 		cfg.EnvPath = DefaultEnvPath
 	}
 
+	switch cfg.AttachmentsWithoutCaption {
+	case "":
+		cfg.AttachmentsWithoutCaption = DefaultAttachmentsWithoutCaption
+	case AttachmentsWithSender, AttachmentsOnlyAttachment, AttachmentsOnlyNote:
+	default:
+		return fmt.Errorf("invalid attachments_without_caption: %q, expected %s, %s or %s",
+			cfg.AttachmentsWithoutCaption, AttachmentsWithSender, AttachmentsOnlyAttachment, AttachmentsOnlyNote)
+	}
+
 	applyUserAgentDefaults(cfg)
 
 	formatter, err := NewFormatter(cfg.MessageFormat, cfg.GetTimezone())
 	if err != nil {
 		return err
 	}
+	formatter.noteOnly = cfg.AttachmentsWithoutCaption == AttachmentsOnlyNote
 	cfg.Formatter = formatter
 	return nil
 }
@@ -902,6 +914,16 @@ save_deleted: %t
 # RU: обрезать длинные сообщения вместо их пропуска (предел заголовка: 1024 символа, предел сообщения: 4096 символов)
 truncate_long_messages: %t
 
+# EN: how to send attachments that cannot have a caption in Telegram: stickers, voice and video messages, polls, locations, contacts
+# with_sender = a message with the sender and time, then the attachment
+# only_attachment = only the attachment, without the sender and time
+# only_note = only a message with the sender, time and a note such as [Стикер]
+# RU: как отправлять вложения, у которых в Telegram не может быть подписи: стикеры, голосовые и видеосообщения, опросы, геопозиция, контакты
+# with_sender = сообщение с отправителем и временем, а следом вложение
+# only_attachment = только вложение, без отправителя и времени
+# only_note = только сообщение с отправителем, временем и пометкой, например [Стикер]
+attachments_without_caption: %s
+
 # EN: format of messages sent to Telegram (Go text/template syntax, HTML markup of Telegram is supported)
 # the full list of variables and examples is in the documentation
 # RU: формат сообщений, отправляемых в Telegram (синтаксис Go text/template, поддерживается HTML-разметка Telegram)
@@ -940,12 +962,14 @@ message_format:
 
   # EN: texts for attachments that are not sent as media, link is used for link previews and for buttons of bots under albums
   # poll_text is used only when Telegram did not accept the poll
-  # sticker is used only when the sticker could not be sent
+  # sticker, voice and video_note are used with attachments_without_caption: only_note, sticker also when the sticker could not be sent
   # RU: тексты для вложений, которые не отправляются как медиа, link используется для превью ссылок и для кнопок ботов под альбомами
   # poll_text используется, только если Telegram не принял опрос
-  # sticker используется, только если стикер не удалось отправить
+  # sticker, voice и video_note используются при attachments_without_caption: only_note, sticker ещё и если стикер не удалось отправить
   attachments:
     sticker: %s
+    voice: %s
+    video_note: %s
     contact: %s
     location: %s
     poll: %s
@@ -1073,6 +1097,7 @@ base_retry_delay: %s
 		DefaultSyncHistoryDepth,
 		DefaultSaveDeleted,
 		DefaultTruncateLongMessages,
+		DefaultAttachmentsWithoutCaption,
 		DefaultTimeFormat,
 		yamlQuote(DefaultListSeparator),
 		yamlQuote(DefaultListLastSeparator),
@@ -1087,6 +1112,8 @@ base_retry_delay: %s
 		yamlQuote(DefaultEventPhotoTemplate),
 		yamlQuote(DefaultEventPinTemplate),
 		yamlQuote(DefaultAttachmentStickerTemplate),
+		yamlQuote(DefaultAttachmentVoiceTemplate),
+		yamlQuote(DefaultAttachmentVideoNoteTemplate),
 		yamlQuote(DefaultAttachmentContactTemplate),
 		yamlQuote(DefaultAttachmentLocationTemplate),
 		yamlQuote(DefaultAttachmentPollTemplate),

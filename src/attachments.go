@@ -125,6 +125,32 @@ func isWebLink(link string) bool {
 	return err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
+func withoutCaption(attach Attachment) bool {
+	switch attach.Type {
+	case AttachmentTypeSticker, AttachmentTypeAudio, AttachmentTypePoll, AttachmentTypeLocation:
+		return true
+	case AttachmentTypeContact:
+		return attach.Phone != ""
+	case AttachmentTypeVideo:
+		return attach.VideoType == videoTypeNote
+	}
+	return false
+}
+
+func onlyWithoutCaption(message Message) bool {
+	text, attaches := message.Text, message.Attaches
+	if message.ForwardedMessage != nil {
+		text += message.ForwardedMessage.Text
+		attaches = append(append([]Attachment{}, attaches...), message.ForwardedMessage.Attaches...)
+	}
+	for _, attach := range attaches {
+		if !withoutCaption(attach) {
+			return false
+		}
+	}
+	return len(attaches) > 0 && strings.TrimSpace(text) == ""
+}
+
 func linkButtons(message Message) [][]LinkButton {
 	attaches := message.Attaches
 	if message.ForwardedMessage != nil {
@@ -134,6 +160,9 @@ func linkButtons(message Message) [][]LinkButton {
 	media, count := 0, 0
 	var buttons [][]LinkButton
 	for _, attach := range attaches {
+		if withoutCaption(attach) {
+			continue
+		}
 		switch attach.Type {
 		case AttachmentTypePhoto, AttachmentTypeVideo, AttachmentTypeFile:
 			media++
@@ -171,6 +200,16 @@ func (f *Formatter) renderPoll(t *template.Template, attach Attachment) string {
 }
 
 func (f *Formatter) describeAttachment(attach Attachment, text string) string {
+	if f.noteOnly && withoutCaption(attach) {
+		switch attach.Type {
+		case AttachmentTypeSticker:
+			return f.Sticker()
+		case AttachmentTypeAudio:
+			return f.render(f.voice, struct{}{})
+		case AttachmentTypeVideo:
+			return f.render(f.videoNote, struct{}{})
+		}
+	}
 	switch attach.Type {
 	case AttachmentTypeContact:
 		name := strings.TrimSpace(attach.FirstName + " " + attach.LastName)
