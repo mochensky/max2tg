@@ -27,6 +27,7 @@ type StoredMessage struct {
 	Direction          Direction
 	TelegramChatID     int64
 	TelegramMessageIDs []int64
+	Continuations      []int64
 	SentAt             int64
 	EditedAt           int64
 	DeletedAt          int64
@@ -38,6 +39,8 @@ func (m *StoredMessage) TelegramMessageID() int {
 	}
 	return int(m.TelegramMessageIDs[0])
 }
+
+const continuationPosition = 1000
 
 type Database struct {
 	db *sql.DB
@@ -281,6 +284,15 @@ func (d *Database) SaveMessage(message *StoredMessage) error {
 		}
 	}
 
+	for position, telegramMessageID := range message.Continuations {
+		if _, err := tx.Exec(
+			`INSERT INTO message_parts (message_id, position, telegram_message_id) VALUES (?, ?, ?)`,
+			message.ID, continuationPosition+position, telegramMessageID,
+		); err != nil {
+			return err
+		}
+	}
+
 	return tx.Commit()
 }
 
@@ -301,15 +313,19 @@ func (d *Database) loadMessage(row *sql.Row) (*StoredMessage, error) {
 	}
 	message.Direction = Direction(direction)
 
-	rows, err := d.db.Query(`SELECT telegram_message_id FROM message_parts WHERE message_id = ? ORDER BY position`, message.ID)
+	rows, err := d.db.Query(`SELECT position, telegram_message_id FROM message_parts WHERE message_id = ? ORDER BY position`, message.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var telegramMessageID int64
-		if err := rows.Scan(&telegramMessageID); err != nil {
+		var position, telegramMessageID int64
+		if err := rows.Scan(&position, &telegramMessageID); err != nil {
 			return nil, err
+		}
+		if position >= continuationPosition {
+			message.Continuations = append(message.Continuations, telegramMessageID)
+			continue
 		}
 		message.TelegramMessageIDs = append(message.TelegramMessageIDs, telegramMessageID)
 	}

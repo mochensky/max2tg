@@ -228,6 +228,7 @@ type Config struct {
 	SyncHistoryDepth          int    `yaml:"sync_history_depth"`
 	SaveDeleted               bool   `yaml:"save_deleted"`
 	TruncateLongMessages      bool   `yaml:"truncate_long_messages"`
+	SplitLongMessages         bool   `yaml:"split_long_messages"`
 	AttachmentsWithoutCaption string `yaml:"attachments_without_caption"`
 
 	AutoTopicsChatID int64       `yaml:"auto_topics_chat_id"`

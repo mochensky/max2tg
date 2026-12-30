@@ -155,6 +155,7 @@ func (b *Bridge) buildOutput(message Message, senderName string, deletionTime *i
 	return richText{
 		text:    b.renderOutput(message, senderName, deletionTime, notes, chatTitle, false),
 		linked:  linked,
+		links:   b.config.Formatter.buttonLinks(message),
 		buttons: buttons,
 	}
 }
@@ -549,7 +550,7 @@ func (b *Bridge) replyTarget(message Message, route *ChatRoute) *int {
 	return &tgID
 }
 
-func (b *Bridge) saveMessage(message Message, route *ChatRoute, primary int, parts []int) {
+func (b *Bridge) saveMessage(message Message, route *ChatRoute, primary int, parts, continuations []int) {
 	ids := []int64{}
 	if primary != 0 {
 		ids = append(ids, int64(primary))
@@ -560,6 +561,11 @@ func (b *Bridge) saveMessage(message Message, route *ChatRoute, primary int, par
 		}
 	}
 
+	rest := make([]int64, len(continuations))
+	for i, id := range continuations {
+		rest[i] = int64(id)
+	}
+
 	stored := &StoredMessage{
 		AccountID:          b.accountID,
 		MaxChatID:          int64(message.ChatID),
@@ -568,6 +574,7 @@ func (b *Bridge) saveMessage(message Message, route *ChatRoute, primary int, par
 		Direction:          DirectionMaxToTelegram,
 		TelegramChatID:     route.TelegramChatID,
 		TelegramMessageIDs: ids,
+		Continuations:      rest,
 		SentAt:             GetMessageTime(message),
 	}
 	if err := b.db.SaveMessage(stored); err != nil {
@@ -585,13 +592,14 @@ type preparedMessage struct {
 type sendStepKind string
 
 const (
-	sendStepGroup     sendStepKind = "media group"
-	sendStepAudio     sendStepKind = "audio"
-	sendStepVoice     sendStepKind = "voice"
-	sendStepText      sendStepKind = "text"
-	sendStepCard      sendStepKind = "card"
-	sendStepSticker   sendStepKind = "sticker"
-	sendStepVideoNote sendStepKind = "video message"
+	sendStepGroup        sendStepKind = "media group"
+	sendStepAudio        sendStepKind = "audio"
+	sendStepVoice        sendStepKind = "voice"
+	sendStepText         sendStepKind = "text"
+	sendStepContinuation sendStepKind = "next part"
+	sendStepCard         sendStepKind = "card"
+	sendStepSticker      sendStepKind = "sticker"
+	sendStepVideoNote    sendStepKind = "video message"
 )
 
 type sendStep struct {
@@ -739,26 +747,36 @@ func (b *Bridge) deliverMessage(message Message, content *preparedMessage) {
 			b.log.Errorf("Failed to send control message %d to Telegram: %v", message.ID, err)
 			return
 		}
-		b.saveMessage(message, route, tgMsgID, nil)
+		b.saveMessage(message, route, tgMsgID, nil, nil)
 		b.updateChatTitle(message)
 		b.log.Infof("Control message %d saved with TG ID %d", message.ID, tgMsgID)
 		b.client.MarkAsRead(message)
 		return
 	}
 
-	tgMsgID, parts := b.sendContent(message, content, b.replyTarget(message, route))
+	tgMsgID, parts, continuations := b.sendContent(message, content, b.replyTarget(message, route))
 	if tgMsgID == 0 && len(parts) == 0 {
 		b.log.Errorf("Message %d was not sent to Telegram", message.ID)
 		return
 	}
 
-	b.saveMessage(message, route, tgMsgID, parts)
+	b.saveMessage(message, route, tgMsgID, parts, continuations)
 	b.log.Infof("Message %d sent to Telegram with TG ID %d", message.ID, tgMsgID)
 	b.client.MarkAsRead(message)
 }
 
 func (b *Bridge) withoutSender(message Message) bool {
 	return b.config.AttachmentsWithoutCaption == AttachmentsOnlyAttachment && onlyWithoutCaption(message)
+}
+
+func (b *Bridge) textSteps(step sendStep, output richText) []sendStep {
+	parts := b.splitOutput(output, textLimit(step.kind != sendStepText))
+	step.content, step.hasText = parts[0], true
+	steps := []sendStep{step}
+	for _, part := range parts[1:] {
+		steps = append(steps, sendStep{kind: sendStepContinuation, content: part})
+	}
+	return steps
 }
 
 func (b *Bridge) sendSteps(message Message, media *mediaSet, output richText, reply *int) []sendStep {
@@ -771,14 +789,16 @@ func (b *Bridge) sendSteps(message Message, media *mediaSet, output richText, re
 	separate := len(media.audios) + len(media.videoNotes) + len(media.stickers) + len(media.cards)
 	skipText := separate > 0 && len(media.notes) == 0 && b.withoutSender(message)
 	if textPlaced && !skipText {
-		steps = append(steps, sendStep{kind: sendStepText, content: output, reply: reply, hasText: true})
+		steps = append(steps, b.textSteps(sendStep{kind: sendStepText, reply: reply}, output)...)
 		reply = nil
 	}
 
 	for _, batch := range b.sender.MediaBatches(visual) {
 		step := sendStep{kind: sendStepGroup, files: batch, reply: reply}
 		if !textPlaced {
-			step.content, step.hasText, textPlaced = output, true, true
+			steps = append(steps, b.textSteps(step, output)...)
+			textPlaced = true
+			continue
 		}
 		steps = append(steps, step)
 	}
@@ -786,7 +806,9 @@ func (b *Bridge) sendSteps(message Message, media *mediaSet, output richText, re
 	for _, file := range media.audioFiles {
 		step := sendStep{kind: sendStepAudio, files: []*MediaFile{file}, reply: reply}
 		if !textPlaced {
-			step.content, step.hasText, textPlaced = output, true, true
+			steps = append(steps, b.textSteps(step, output)...)
+			textPlaced = true
+			continue
 		}
 		steps = append(steps, step)
 	}
@@ -857,17 +879,20 @@ func (b *Bridge) sendStep(chatID int, step sendStep) ([]int, error) {
 	return []int{id}, nil
 }
 
-func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *int) (int, []int) {
+func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *int) (int, []int, []int) {
 	steps := b.sendSteps(message, content.media, content.output, reply)
 	b.log.Debugf("Sending message %d to Telegram in %d part(s)", message.ID, len(steps))
 
 	var tgMsgID int
-	var parts []int
+	var parts, continuations []int
 	refreshed := false
 	textSent := false
 	textFailed := false
 
 	for i := range steps {
+		if steps[i].kind == sendStepContinuation && !textSent {
+			continue
+		}
 		ids, err := b.sendStep(message.ChatID, steps[i])
 		if err != nil && IsMediaReadError(err) && !refreshed {
 			refreshed = true
@@ -890,23 +915,33 @@ func (b *Bridge) sendContent(message Message, content *preparedMessage, reply *i
 		if tgMsgID == 0 && steps[i].hasText && len(ids) > 0 {
 			tgMsgID = ids[0]
 		}
+		if steps[i].kind == sendStepContinuation {
+			continuations = append(continuations, ids...)
+			continue
+		}
 		parts = append(parts, ids...)
 	}
 
 	if !textSent && !textFailed && (len(parts) == 0 || !b.withoutSender(message)) {
 		b.log.Warnf("Sending the text of message %d to Telegram without its media", message.ID)
-		textMsgID, err := b.sender.SendRichMessage(content.output, message.ChatID, reply)
-		if err != nil {
-			b.log.Errorf("Failed to send text of message %d to Telegram: %v", message.ID, err)
-		} else {
-			if tgMsgID == 0 {
-				tgMsgID = textMsgID
+		for i, step := range b.textSteps(sendStep{kind: sendStepText, reply: reply}, content.output) {
+			ids, err := b.sendStep(message.ChatID, step)
+			if err != nil {
+				b.log.Errorf("Failed to send text of message %d to Telegram: %v", message.ID, err)
+				break
 			}
-			parts = append(parts, textMsgID)
+			if i > 0 {
+				continuations = append(continuations, ids...)
+				continue
+			}
+			if tgMsgID == 0 {
+				tgMsgID = ids[0]
+			}
+			parts = append(parts, ids...)
 		}
 	}
 
-	return tgMsgID, parts
+	return tgMsgID, parts, continuations
 }
 
 func hasAttachments(message Message) bool {
@@ -916,13 +951,66 @@ func hasAttachments(message Message) bool {
 	return message.ForwardedMessage != nil && len(message.ForwardedMessage.Attaches) > 0
 }
 
-func (b *Bridge) editOutput(chatID int64, tgMsgID int, output richText, message Message) error {
+func (b *Bridge) splitOutput(output richText, firstLimit int) []richText {
+	if !b.config.SplitLongMessages {
+		return []richText{output}
+	}
+	return output.split(firstLimit)
+}
+
+func (b *Bridge) editOutput(chatID int64, stored *StoredMessage, output richText, message Message) error {
+	tgMsgID := stored.TelegramMessageID()
 	if hasAttachments(message) {
-		if err := b.sender.EditMessageCaption(chatID, tgMsgID, output); err == nil {
+		parts := b.splitOutput(output, telegramCaptionLimit)
+		if err := b.sender.EditMessageCaption(chatID, tgMsgID, parts[0]); err == nil {
+			b.updateContinuations(chatID, stored, parts[1:], message)
 			return nil
 		}
 	}
-	return b.sender.EditMessageText(chatID, tgMsgID, output)
+	parts := b.splitOutput(output, telegramTextLimit)
+	if err := b.sender.EditMessageText(chatID, tgMsgID, parts[0]); err != nil {
+		return err
+	}
+	b.updateContinuations(chatID, stored, parts[1:], message)
+	return nil
+}
+
+func (b *Bridge) updateContinuations(chatID int64, stored *StoredMessage, parts []richText, message Message) {
+	if len(parts) == 0 && len(stored.Continuations) == 0 {
+		return
+	}
+
+	previous := stored.Continuations
+	stored.Continuations = nil
+	for i, part := range parts {
+		if i < len(previous) {
+			if err := b.sender.EditMessageText(chatID, int(previous[i]), part); err != nil {
+				b.log.Errorf("Failed to edit part %d of message %d in Telegram: %v", i+2, message.ID, err)
+			}
+			stored.Continuations = append(stored.Continuations, previous[i])
+			continue
+		}
+		if route := b.sender.FindRoute(message.ChatID); route == nil || route.TelegramChatID != chatID {
+			b.log.Warnf("The chat of message %d has another route now, the rest of its text was not sent", message.ID)
+			break
+		}
+		replyTo := stored.TelegramMessageID()
+		id, err := b.sender.SendRichMessage(part, message.ChatID, &replyTo)
+		if err != nil {
+			b.log.Errorf("Failed to send part %d of message %d to Telegram: %v", i+2, message.ID, err)
+			break
+		}
+		stored.Continuations = append(stored.Continuations, int64(id))
+	}
+	for i := len(parts); i < len(previous); i++ {
+		if err := b.sender.DeleteMessage(chatID, int(previous[i])); err != nil {
+			b.log.Errorf("Failed to delete part %d of message %d in Telegram: %v", i+2, message.ID, err)
+			stored.Continuations = append(stored.Continuations, previous[i])
+		}
+	}
+	if err := b.db.SaveMessage(stored); err != nil {
+		b.log.Errorf("Failed to save parts of message %d to database: %v", message.ID, err)
+	}
 }
 
 func (b *Bridge) handleEditedMessage(message Message) {
@@ -964,7 +1052,7 @@ func (b *Bridge) handleEditedMessage(message Message) {
 	senderName := b.userNames.GetOrDefault(strconv.Itoa(message.SenderID), strconv.Itoa(message.SenderID))
 	output := b.buildOutput(message, senderName, nil, nil, b.chatTitleResolver(message))
 
-	if err := b.editOutput(chatID, tgMsgID, output, message); err != nil {
+	if err := b.editOutput(chatID, stored, output, message); err != nil {
 		b.log.Errorf("Failed to edit message %d in Telegram: %v", message.ID, err)
 		return
 	}
@@ -980,7 +1068,7 @@ func (b *Bridge) handleEditedMessage(message Message) {
 }
 
 func (b *Bridge) deleteTelegramMessages(chatID int64, stored *StoredMessage) {
-	for _, id := range stored.TelegramMessageIDs {
+	for _, id := range append(append([]int64{}, stored.TelegramMessageIDs...), stored.Continuations...) {
 		if err := b.sender.DeleteMessage(chatID, int(id)); err != nil {
 			b.log.Errorf("Failed to delete message %d (TG ID %d) in Telegram: %v", stored.MaxMessageID, id, err)
 		}
@@ -1051,7 +1139,7 @@ func (b *Bridge) handleDeletedMessage(message Message) {
 
 	output := b.buildOutput(message, senderName, &deletionTimestamp, nil, b.chatTitleResolver(message))
 
-	if err := b.editOutput(chatID, tgMsgID, output, message); err != nil {
+	if err := b.editOutput(chatID, stored, output, message); err != nil {
 		b.log.Errorf("Failed to edit deleted message %d in Telegram: %v", message.ID, err)
 		return
 	}

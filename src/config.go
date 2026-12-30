@@ -45,6 +45,7 @@ const (
 	DefaultSyncHistoryDepth          = 30
 	DefaultSaveDeleted               = true
 	DefaultTruncateLongMessages      = true
+	DefaultSplitLongMessages         = false
 	DefaultAttachmentsWithoutCaption = AttachmentsWithSender
 
 	DefaultMaxRetries     = 5
@@ -178,6 +179,7 @@ func newDefaultConfig(path string) *Config {
 		SyncHistoryDepth:          DefaultSyncHistoryDepth,
 		SaveDeleted:               DefaultSaveDeleted,
 		TruncateLongMessages:      DefaultTruncateLongMessages,
+		SplitLongMessages:         DefaultSplitLongMessages,
 		AttachmentsWithoutCaption: DefaultAttachmentsWithoutCaption,
 		MaxRetries:                DefaultMaxRetries,
 		BaseRetryDelay:            DefaultBaseRetryDelay,
@@ -914,6 +916,10 @@ save_deleted: %t
 # RU: обрезать длинные сообщения вместо их пропуска (предел заголовка: 1024 символа, предел сообщения: 4096 символов)
 truncate_long_messages: %t
 
+# EN: send long messages in full as several messages in a row, truncate_long_messages is not used then
+# RU: отправлять длинные сообщения целиком, несколькими сообщениями подряд, truncate_long_messages при этом не используется
+split_long_messages: %t
+
 # EN: how to send attachments that cannot have a caption in Telegram: stickers, voice and video messages, polls, locations, contacts
 # with_sender = a message with the sender and time, then the attachment
 # only_attachment = only the attachment, without the sender and time
@@ -1097,6 +1103,7 @@ base_retry_delay: %s
 		DefaultSyncHistoryDepth,
 		DefaultSaveDeleted,
 		DefaultTruncateLongMessages,
+		DefaultSplitLongMessages,
 		DefaultAttachmentsWithoutCaption,
 		DefaultTimeFormat,
 		yamlQuote(DefaultListSeparator),

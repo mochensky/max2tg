@@ -29,11 +29,29 @@ const (
 type richText struct {
 	text    string
 	linked  string
+	links   string
 	buttons [][]LinkButton
 }
 
 func plainText(text string) richText {
 	return richText{text: text, linked: text}
+}
+
+func (r richText) split(firstLimit int) []richText {
+	texts := splitText(r.text, firstLimit, telegramTextLimit)
+	if len(texts) == 1 {
+		return []richText{r}
+	}
+	parts := make([]richText, len(texts))
+	for i, text := range texts {
+		parts[i] = plainText(text)
+	}
+	if last := &parts[len(parts)-1]; len(r.buttons) > 0 {
+		last.linked = last.text + "\n\n" + r.links
+		last.links = r.links
+		last.buttons = r.buttons
+	}
+	return parts
 }
 
 func firstString(data map[string]interface{}, keys ...string) string {
@@ -244,6 +262,16 @@ func (f *Formatter) describeAttachment(attach Attachment, text string) string {
 		return f.render(f.unsupported, struct{ Type string }{EscapeHTML(string(attach.Type))})
 	}
 	return ""
+}
+
+func (f *Formatter) buttonLinks(message Message) string {
+	var links []string
+	for _, row := range linkButtons(message) {
+		for _, button := range row {
+			links = append(links, f.Link(button.Text, button.URL))
+		}
+	}
+	return strings.Join(links, "\n")
 }
 
 func (f *Formatter) WithAttachments(text string, attaches []Attachment, buttonsAsText bool) string {
