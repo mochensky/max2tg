@@ -15,6 +15,12 @@ $env:GOOS="linux"; $env:GOARCH="amd64"; go build -o $buildDir/max2tg-linux-amd64
 Write-Host "Building for Linux arm64..."
 $env:GOOS="linux"; $env:GOARCH="arm64"; go build -o $buildDir/max2tg-linux-arm64 main.go
 
+Write-Host "Building for macOS arm64..."
+$env:GOOS="darwin"; $env:GOARCH="arm64"; go build -o $buildDir/max2tg-macos-arm64 main.go
+
+Write-Host "Building for macOS amd64..."
+$env:GOOS="darwin"; $env:GOARCH="amd64"; go build -o $buildDir/max2tg-macos-amd64 main.go
+
 Remove-Item Env:GOOS -ErrorAction SilentlyContinue
 Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
 

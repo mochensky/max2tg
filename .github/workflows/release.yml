@@ -71,6 +71,16 @@ jobs:
           mkdir -p build
           GOOS=linux GOARCH=arm64 go build -o build/max2tg-linux-arm64 main.go
 
+      - name: Build macOS arm64
+        run: |
+          mkdir -p build
+          GOOS=darwin GOARCH=arm64 go build -o build/max2tg-macos-arm64 main.go
+
+      - name: Build macOS amd64
+        run: |
+          mkdir -p build
+          GOOS=darwin GOARCH=amd64 go build -o build/max2tg-macos-amd64 main.go
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -83,5 +93,7 @@ jobs:
             build/max2tg-windows-amd64.exe
             build/max2tg-linux-amd64
             build/max2tg-linux-arm64
+            build/max2tg-macos-arm64
+            build/max2tg-macos-amd64
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
