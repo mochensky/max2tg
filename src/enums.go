@@ -54,11 +54,23 @@ const (
 type AttachmentType string
 
 const (
-	AttachmentTypeControl AttachmentType = "control"
-	AttachmentTypeAudio   AttachmentType = "audio"
-	AttachmentTypeFile    AttachmentType = "file"
-	AttachmentTypePhoto   AttachmentType = "photo"
-	AttachmentTypeVideo   AttachmentType = "video"
+	AttachmentTypeControl     AttachmentType = "control"
+	AttachmentTypeAudio       AttachmentType = "audio"
+	AttachmentTypeFile        AttachmentType = "file"
+	AttachmentTypePhoto       AttachmentType = "photo"
+	AttachmentTypeVideo       AttachmentType = "video"
+	AttachmentTypeSticker     AttachmentType = "sticker"
+	AttachmentTypeContact     AttachmentType = "contact"
+	AttachmentTypeLocation    AttachmentType = "location"
+	AttachmentTypeShare       AttachmentType = "share"
+	AttachmentTypePoll        AttachmentType = "poll"
+	AttachmentTypeMusic       AttachmentType = "music"
+	AttachmentTypeCall        AttachmentType = "call"
+	AttachmentTypeKeyboard    AttachmentType = "inline_keyboard"
+	AttachmentTypeStoryReply  AttachmentType = "story_reply"
+	AttachmentTypeWidget      AttachmentType = "widget"
+	AttachmentTypeApp         AttachmentType = "app"
+	AttachmentTypeUnsupported AttachmentType = "unsupported"
 )
 
 type ChatType string

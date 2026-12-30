@@ -442,7 +442,38 @@ func (s *TelegramSender) CheckAutoTopicsChat() {
 	s.log.Infof("Auto topics enabled in chat %d (%s)", chatID, result.Title)
 }
 
+func inlineKeyboard(buttons [][]LinkButton) map[string]interface{} {
+	rows := make([][]map[string]string, len(buttons))
+	for i, row := range buttons {
+		for _, button := range row {
+			rows[i] = append(rows[i], map[string]string{"text": button.Text, "url": button.URL})
+		}
+	}
+	return map[string]interface{}{"inline_keyboard": rows}
+}
+
+func (s *TelegramSender) withButtons(content richText, send func(text string, buttons [][]LinkButton) error) error {
+	err := send(content.text, content.buttons)
+	if len(content.buttons) > 0 && isTelegramError(err, "button") {
+		s.log.Warnf("Telegram did not accept the buttons, sending them as links: %v", err)
+		return send(content.linked, nil)
+	}
+	return err
+}
+
 func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageID *int) (int, error) {
+	return s.sendText(text, nil, maxChatID, replyToMessageID)
+}
+
+func (s *TelegramSender) SendRichMessage(content richText, maxChatID int, replyToMessageID *int) (id int, err error) {
+	err = s.withButtons(content, func(text string, buttons [][]LinkButton) error {
+		id, err = s.sendText(text, buttons, maxChatID, replyToMessageID)
+		return err
+	})
+	return id, err
+}
+
+func (s *TelegramSender) sendText(text string, buttons [][]LinkButton, maxChatID int, replyToMessageID *int) (int, error) {
 	route := s.FindRoute(maxChatID)
 	if route == nil {
 		return 0, fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
@@ -464,12 +495,111 @@ func (s *TelegramSender) SendMessage(text string, maxChatID int, replyToMessageI
 	if replyToMessageID != nil {
 		params["reply_parameters"] = replyParameters(*replyToMessageID)
 	}
+	if len(buttons) > 0 {
+		params["reply_markup"] = inlineKeyboard(buttons)
+	}
 
 	var result sentMessage
 	if err := s.call(telegramRequest{method: "sendMessage", chatID: route.TelegramChatID, cost: 1, params: params}, &result); err != nil {
 		return 0, err
 	}
 	return result.MessageID, nil
+}
+
+func (s *TelegramSender) sendCard(method string, params map[string]interface{}, maxChatID int) (int, error) {
+	route := s.FindRoute(maxChatID)
+	if route == nil {
+		return 0, fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
+	}
+
+	params["chat_id"] = route.TelegramChatID
+	if route.TelegramTopicID > 0 {
+		params["message_thread_id"] = route.TelegramTopicID
+	}
+
+	var result sentMessage
+	if err := s.call(telegramRequest{method: method, chatID: route.TelegramChatID, cost: 1, params: params}, &result); err != nil {
+		return 0, err
+	}
+	return result.MessageID, nil
+}
+
+func (s *TelegramSender) SendLocation(attach Attachment, maxChatID int) (int, error) {
+	return s.sendCard("sendLocation", map[string]interface{}{
+		"latitude":  attach.Latitude,
+		"longitude": attach.Longitude,
+	}, maxChatID)
+}
+
+func (s *TelegramSender) SendContact(attach Attachment, maxChatID int) (int, error) {
+	firstName := attach.FirstName
+	if firstName == "" {
+		firstName = attach.Phone
+	}
+	params := map[string]interface{}{"phone_number": attach.Phone, "first_name": firstName}
+	if attach.LastName != "" {
+		params["last_name"] = attach.LastName
+	}
+	return s.sendCard("sendContact", params, maxChatID)
+}
+
+func isWebP(file *MediaFile) (bool, error) {
+	reader, err := file.Open()
+	if err != nil {
+		return false, &MediaReadError{Err: err}
+	}
+	defer reader.Close()
+	header := make([]byte, 12)
+	if _, err := io.ReadFull(reader, header); err != nil {
+		return false, &MediaReadError{Err: err}
+	}
+	return string(header[:4]) == "RIFF" && string(header[8:]) == "WEBP", nil
+}
+
+func (s *TelegramSender) SendSticker(file *MediaFile, maxChatID int) (int, error) {
+	webp, err := isWebP(file)
+	if err != nil {
+		return 0, err
+	}
+	var apiErr *TelegramAPIError
+	if webp {
+		id, err := s.sendSingleMedia("sticker", file, "", nil, maxChatID, nil)
+		if !errors.As(err, &apiErr) {
+			return id, err
+		}
+		s.log.Warnf("Telegram did not accept the sticker, sending it as a photo: %v", err)
+	}
+	id, err := s.sendSingleMedia("photo", file, "", nil, maxChatID, nil)
+	if errors.As(err, &apiErr) {
+		s.log.Warnf("Telegram did not accept the picture of the sticker: %v", err)
+		return s.SendMessage(s.config.Formatter.Sticker(), maxChatID, nil)
+	}
+	return id, err
+}
+
+func (s *TelegramSender) SendPoll(attach Attachment, maxChatID int) (int, error) {
+	options := make([]map[string]string, len(attach.Answers))
+	for i, answer := range attach.Answers {
+		options[i] = map[string]string{"text": answer}
+	}
+	params := map[string]interface{}{
+		"question":                attach.Title,
+		"options":                 options,
+		"is_anonymous":            attach.PollSettings&pollAnonymous != 0,
+		"allows_multiple_answers": attach.PollSettings&pollMultipleAnswers != 0,
+		"is_closed":               attach.PollSettings&pollClosed != 0,
+	}
+	id, err := s.sendCard("sendPoll", params, maxChatID)
+	if isTelegramError(err, "non-anonymous") {
+		params["is_anonymous"] = true
+		id, err = s.sendCard("sendPoll", params, maxChatID)
+	}
+	var apiErr *TelegramAPIError
+	if errors.As(err, &apiErr) {
+		s.log.Warnf("Telegram did not accept the poll, sending it as text: %v", err)
+		return s.SendMessage(s.config.Formatter.PollText(attach), maxChatID, nil)
+	}
+	return id, err
 }
 
 func (s *TelegramSender) MediaBatches(files []*MediaFile) [][]*MediaFile {
@@ -550,7 +680,15 @@ func (s *TelegramSender) SendMediaGroup(files []*MediaFile, caption string, maxC
 	return messageIDs, nil
 }
 
-func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID int, replyToMessageID *int) (int, error) {
+func (s *TelegramSender) SendSingleMedia(kind string, file *MediaFile, content richText, maxChatID int, replyToMessageID *int) (id int, err error) {
+	err = s.withButtons(content, func(caption string, buttons [][]LinkButton) error {
+		id, err = s.sendSingleMedia(kind, file, caption, buttons, maxChatID, replyToMessageID)
+		return err
+	})
+	return id, err
+}
+
+func (s *TelegramSender) sendSingleMedia(kind string, file *MediaFile, caption string, buttons [][]LinkButton, maxChatID int, replyToMessageID *int) (int, error) {
 	route := s.FindRoute(maxChatID)
 	if route == nil {
 		return 0, fmt.Errorf("no route found for MAX chat ID %d", maxChatID)
@@ -564,9 +702,14 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 		caption = processedCaption
 	}
 
+	markup, err := json.Marshal(inlineKeyboard(buttons))
+	if err != nil {
+		return 0, err
+	}
+
 	var result sentMessage
-	err := s.call(telegramRequest{
-		method: "sendAudio",
+	err = s.call(telegramRequest{
+		method: "send" + strings.ToUpper(kind[:1]) + kind[1:],
 		chatID: route.TelegramChatID,
 		cost:   1,
 		form: func(writer *multipart.Writer) error {
@@ -575,7 +718,10 @@ func (s *TelegramSender) SendAudio(file *MediaFile, caption string, maxChatID in
 				writer.WriteField("caption", caption)
 				writer.WriteField("parse_mode", "HTML")
 			}
-			return writeMediaPart(writer, "audio", file)
+			if len(buttons) > 0 {
+				writer.WriteField("reply_markup", string(markup))
+			}
+			return writeMediaPart(writer, kind, file)
 		},
 	}, &result)
 	if err != nil {
@@ -624,22 +770,32 @@ func (s *TelegramSender) getMediaType(file *MediaFile) string {
 	}
 }
 
-func (s *TelegramSender) EditMessageText(chatID int64, messageID int, text string) error {
+func (s *TelegramSender) EditMessageText(chatID int64, messageID int, content richText) error {
+	return s.withButtons(content, func(text string, buttons [][]LinkButton) error {
+		return s.editMessageText(chatID, messageID, text, buttons)
+	})
+}
+
+func (s *TelegramSender) editMessageText(chatID int64, messageID int, text string, buttons [][]LinkButton) error {
 	processedText, shouldSend := s.checkLength(text, false)
 	if !shouldSend {
 		return fmt.Errorf("message too long and truncation disabled")
 	}
 
+	params := map[string]interface{}{
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"text":       processedText,
+		"parse_mode": "HTML",
+	}
+	if len(buttons) > 0 {
+		params["reply_markup"] = inlineKeyboard(buttons)
+	}
 	err := s.call(telegramRequest{
 		method: "editMessageText",
 		chatID: chatID,
 		cost:   1,
-		params: map[string]interface{}{
-			"chat_id":    chatID,
-			"message_id": messageID,
-			"text":       processedText,
-			"parse_mode": "HTML",
-		},
+		params: params,
 	}, nil)
 	if isTelegramError(err, "message is not modified") {
 		return nil
@@ -647,7 +803,13 @@ func (s *TelegramSender) EditMessageText(chatID int64, messageID int, text strin
 	return err
 }
 
-func (s *TelegramSender) EditMessageCaption(chatID int64, messageID int, caption string) error {
+func (s *TelegramSender) EditMessageCaption(chatID int64, messageID int, content richText) error {
+	return s.withButtons(content, func(text string, buttons [][]LinkButton) error {
+		return s.editMessageCaption(chatID, messageID, text, buttons)
+	})
+}
+
+func (s *TelegramSender) editMessageCaption(chatID int64, messageID int, caption string, buttons [][]LinkButton) error {
 	if caption != "" {
 		processedCaption, shouldSend := s.checkLength(caption, true)
 		if !shouldSend {
@@ -656,16 +818,20 @@ func (s *TelegramSender) EditMessageCaption(chatID int64, messageID int, caption
 		caption = processedCaption
 	}
 
+	params := map[string]interface{}{
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"caption":    caption,
+		"parse_mode": "HTML",
+	}
+	if len(buttons) > 0 {
+		params["reply_markup"] = inlineKeyboard(buttons)
+	}
 	err := s.call(telegramRequest{
 		method: "editMessageCaption",
 		chatID: chatID,
 		cost:   1,
-		params: map[string]interface{}{
-			"chat_id":    chatID,
-			"message_id": messageID,
-			"caption":    caption,
-			"parse_mode": "HTML",
-		},
+		params: params,
 	}, nil)
 	if isTelegramError(err, "message is not modified") {
 		return nil

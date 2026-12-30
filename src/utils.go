@@ -247,6 +247,12 @@ func DownloadPhoto(cfg *Config, baseURL, photoToken string, photoID int) *MediaF
 		filepath.Join(cfg.DownloadPath, "images", fmt.Sprintf("%d.webp", photoID))))
 }
 
+func DownloadSticker(cfg *Config, urlStr string, stickerID int) *MediaFile {
+	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "sticker", stickerID, urlStr,
+		cfg.PhotoHeaders,
+		filepath.Join(cfg.DownloadPath, "images", fmt.Sprintf("sticker-%d.webp", stickerID))))
+}
+
 func DownloadVideo(cfg *Config, urlStr string, videoID int) *MediaFile {
 	return fetchConfiguredMedia(cfg, newMediaSource(cfg, "video", videoID, urlStr,
 		cfg.VideoHeaders,

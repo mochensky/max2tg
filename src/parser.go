@@ -355,6 +355,8 @@ func parseAttachment(attachData map[string]interface{}) *Attachment {
 		if transcriptionStatus, ok := attachData["transcriptionStatus"].(string); ok {
 			attachment.TranscriptionStatus = transcriptionStatus
 		}
+	default:
+		parseExtraAttachment(&attachment, attachData)
 	}
 
 	return &attachment

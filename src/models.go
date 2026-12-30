@@ -69,7 +69,22 @@ type Attachment struct {
 	UserIDs []int  `json:"user_ids,omitempty"`
 	UserID  *int   `json:"user_id,omitempty"`
 	Message string `json:"message,omitempty"`
-	Title   string `json:"title,omitempty"`
+
+	StickerID    int            `json:"sticker_id,omitempty"`
+	URL          string         `json:"link,omitempty"`
+	Title        string         `json:"title,omitempty"`
+	Artist       string         `json:"artist,omitempty"`
+	FirstName    string         `json:"first_name,omitempty"`
+	LastName     string         `json:"last_name,omitempty"`
+	Phone        string         `json:"phone,omitempty"`
+	VCard        string         `json:"vcard,omitempty"`
+	Latitude     float64        `json:"latitude,omitempty"`
+	Longitude    float64        `json:"longitude,omitempty"`
+	Answers      []string       `json:"answers,omitempty"`
+	Buttons      [][]LinkButton `json:"buttons,omitempty"`
+	PollSettings int            `json:"poll_settings,omitempty"`
+	CallType     string         `json:"call_type,omitempty"`
+	HangupType   string         `json:"hangup_type,omitempty"`
 }
 
 type Channel struct {

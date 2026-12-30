@@ -938,6 +938,25 @@ message_format:
     photo: %s
     pin: %s
 
+  # EN: texts for attachments that are not sent as media, link is used for link previews and for buttons of bots under albums
+  # poll_text is used only when Telegram did not accept the poll
+  # sticker is used only when the sticker could not be sent
+  # RU: тексты для вложений, которые не отправляются как медиа, link используется для превью ссылок и для кнопок ботов под альбомами
+  # poll_text используется, только если Telegram не принял опрос
+  # sticker используется, только если стикер не удалось отправить
+  attachments:
+    sticker: %s
+    contact: %s
+    location: %s
+    poll: %s
+    poll_text: |-
+%s
+    music: %s
+    call: %s
+    link: %s
+    story_reply: %s
+    unsupported: %s
+
   # EN: reply to a message deleted in MAX when its text is no longer known (with save_deleted: true)
   # RU: ответ на сообщение, удалённое в MAX, если его текст уже неизвестен (при save_deleted: true)
   deleted: %s
@@ -1067,6 +1086,16 @@ base_retry_delay: %s
 		yamlQuote(DefaultEventRenameTemplate),
 		yamlQuote(DefaultEventPhotoTemplate),
 		yamlQuote(DefaultEventPinTemplate),
+		yamlQuote(DefaultAttachmentStickerTemplate),
+		yamlQuote(DefaultAttachmentContactTemplate),
+		yamlQuote(DefaultAttachmentLocationTemplate),
+		yamlQuote(DefaultAttachmentPollTemplate),
+		yamlBlock(DefaultAttachmentPollTextTemplate, "      "),
+		yamlQuote(DefaultAttachmentMusicTemplate),
+		yamlQuote(DefaultAttachmentCallTemplate),
+		yamlQuote(DefaultAttachmentLinkTemplate),
+		yamlQuote(DefaultAttachmentStoryReplyTemplate),
+		yamlQuote(DefaultAttachmentUnsupportedTemplate),
 		yamlQuote(DefaultDeletedTemplate),
 		yamlQuote(DefaultFileTooLargeTemplate),
 		yamlQuote(DefaultSendFailedTemplate),

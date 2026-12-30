@@ -37,6 +37,18 @@ const (
 	DefaultEventPhotoTemplate  = `{{.Actor}} изменил(-а) фото чата`
 	DefaultEventPinTemplate    = `{{.Actor}} закрепил(-а) сообщение`
 
+	DefaultAttachmentStickerTemplate  = `[Стикер]`
+	DefaultAttachmentContactTemplate  = `Контакт: {{.Name}}{{if .Phone}}, {{.Phone}}{{end}}`
+	DefaultAttachmentLocationTemplate = `[Геопозиция]`
+	DefaultAttachmentPollTemplate     = `[Опрос]`
+	DefaultAttachmentPollTextTemplate = `Опрос: {{.Title}}{{range .Answers}}
+- {{.}}{{end}}`
+	DefaultAttachmentMusicTemplate       = `Музыка: {{if .Artist}}{{.Artist}} - {{end}}{{.Title}}`
+	DefaultAttachmentCallTemplate        = `{{if .Video}}Видеозвонок{{else}}Звонок{{end}}{{if .Missed}} без ответа{{end}}{{if .URL}}: {{.URL}}{{end}}`
+	DefaultAttachmentLinkTemplate        = `<a href="{{.URL}}">{{.Title}}</a>`
+	DefaultAttachmentStoryReplyTemplate  = `[Ответ на историю]`
+	DefaultAttachmentUnsupportedTemplate = `[Вложение не поддерживается, откройте его в MAX]`
+
 	DefaultDeletedTemplate      = `[Удалено {{.DeleteTime}}]`
 	DefaultSendFailedTemplate   = `Не удалось отправить сообщение в MAX: {{.Error}}`
 	DefaultFileTooLargeTemplate = `[Файл слишком много весит ({{.Size}})]`
@@ -59,6 +71,19 @@ type EventsFormatConfig struct {
 	Pin    string `yaml:"pin"`
 }
 
+type AttachmentsFormatConfig struct {
+	Sticker     string `yaml:"sticker"`
+	Contact     string `yaml:"contact"`
+	Location    string `yaml:"location"`
+	Poll        string `yaml:"poll"`
+	PollText    string `yaml:"poll_text"`
+	Music       string `yaml:"music"`
+	Call        string `yaml:"call"`
+	Link        string `yaml:"link"`
+	StoryReply  string `yaml:"story_reply"`
+	Unsupported string `yaml:"unsupported"`
+}
+
 type DebugFormatConfig struct {
 	Disconnected    string `yaml:"disconnected"`
 	Reconnected     string `yaml:"reconnected"`
@@ -67,17 +92,18 @@ type DebugFormatConfig struct {
 }
 
 type MessageFormatConfig struct {
-	TimeFormat        string             `yaml:"time_format"`
-	ListSeparator     *string            `yaml:"list_separator"`
-	ListLastSeparator *string            `yaml:"list_last_separator"`
-	Message           string             `yaml:"message"`
-	Event             string             `yaml:"event"`
-	Events            EventsFormatConfig `yaml:"events"`
-	Deleted           string             `yaml:"deleted"`
-	FileTooLarge      string             `yaml:"file_too_large"`
-	SendFailed        string             `yaml:"send_failed"`
-	TopicTitle        string             `yaml:"topic_title"`
-	Debug             DebugFormatConfig  `yaml:"debug"`
+	TimeFormat        string                  `yaml:"time_format"`
+	ListSeparator     *string                 `yaml:"list_separator"`
+	ListLastSeparator *string                 `yaml:"list_last_separator"`
+	Message           string                  `yaml:"message"`
+	Event             string                  `yaml:"event"`
+	Events            EventsFormatConfig      `yaml:"events"`
+	Attachments       AttachmentsFormatConfig `yaml:"attachments"`
+	Deleted           string                  `yaml:"deleted"`
+	FileTooLarge      string                  `yaml:"file_too_large"`
+	SendFailed        string                  `yaml:"send_failed"`
+	TopicTitle        string                  `yaml:"topic_title"`
+	Debug             DebugFormatConfig       `yaml:"debug"`
 }
 
 type MessageData struct {
@@ -150,6 +176,16 @@ type Formatter struct {
 	eventRename     *template.Template
 	eventPhoto      *template.Template
 	eventPin        *template.Template
+	sticker         *template.Template
+	contact         *template.Template
+	locationNote    *template.Template
+	poll            *template.Template
+	pollText        *template.Template
+	music           *template.Template
+	call            *template.Template
+	linkNote        *template.Template
+	storyReply      *template.Template
+	unsupported     *template.Template
 	deleted         *template.Template
 	fileTooLarge    *template.Template
 	sendFailed      *template.Template
@@ -218,6 +254,16 @@ func NewFormatter(cfg *MessageFormatConfig, loc *time.Location) (*Formatter, err
 		{"events.rename", cfg.Events.Rename, DefaultEventRenameTemplate, &f.eventRename},
 		{"events.photo", cfg.Events.Photo, DefaultEventPhotoTemplate, &f.eventPhoto},
 		{"events.pin", cfg.Events.Pin, DefaultEventPinTemplate, &f.eventPin},
+		{"attachments.sticker", cfg.Attachments.Sticker, DefaultAttachmentStickerTemplate, &f.sticker},
+		{"attachments.contact", cfg.Attachments.Contact, DefaultAttachmentContactTemplate, &f.contact},
+		{"attachments.location", cfg.Attachments.Location, DefaultAttachmentLocationTemplate, &f.locationNote},
+		{"attachments.poll", cfg.Attachments.Poll, DefaultAttachmentPollTemplate, &f.poll},
+		{"attachments.poll_text", cfg.Attachments.PollText, DefaultAttachmentPollTextTemplate, &f.pollText},
+		{"attachments.music", cfg.Attachments.Music, DefaultAttachmentMusicTemplate, &f.music},
+		{"attachments.call", cfg.Attachments.Call, DefaultAttachmentCallTemplate, &f.call},
+		{"attachments.link", cfg.Attachments.Link, DefaultAttachmentLinkTemplate, &f.linkNote},
+		{"attachments.story_reply", cfg.Attachments.StoryReply, DefaultAttachmentStoryReplyTemplate, &f.storyReply},
+		{"attachments.unsupported", cfg.Attachments.Unsupported, DefaultAttachmentUnsupportedTemplate, &f.unsupported},
 		{"deleted", cfg.Deleted, DefaultDeletedTemplate, &f.deleted},
 		{"file_too_large", cfg.FileTooLarge, DefaultFileTooLargeTemplate, &f.fileTooLarge},
 		{"send_failed", cfg.SendFailed, DefaultSendFailedTemplate, &f.sendFailed},
@@ -297,6 +343,17 @@ func (f *Formatter) EventText(event string, data EventTextData) string {
 		return f.render(f.eventPin, data)
 	}
 	return ""
+}
+
+func (f *Formatter) Sticker() string {
+	return f.render(f.sticker, struct{}{})
+}
+
+func (f *Formatter) Link(title, link string) string {
+	if strings.TrimSpace(title) == "" {
+		title = link
+	}
+	return f.render(f.linkNote, struct{ Title, URL string }{EscapeHTML(title), EscapeHTML(link)})
 }
 
 func (f *Formatter) DeletedMessage(timestamp int64) string {
