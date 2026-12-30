@@ -301,8 +301,14 @@ sync_history_depth: 30
 # Mark deleted messages with a [Deleted ...] label instead of removing them
 save_deleted: true
 
+# Attachments that cannot have a caption: with_sender, only_attachment or only_note, see "Other attachments"
+attachments_without_caption: with_sender
+
 # Truncate messages that are too long instead of skipping them (caption - 1024 chars, message - 4096)
 truncate_long_messages: true
+
+# Send long messages in full as several messages in a row, see "Long messages"
+split_long_messages: false
 
 # Message format, see "Message format"
 message_format: ...
@@ -569,9 +575,11 @@ message_format:
     photo: '{{.Actor}} изменил(-а) фото чата'
     pin: '{{.Actor}} закрепил(-а) сообщение'
 
-  # Texts for attachments that are not sent as media, sticker and poll_text are used only when Telegram did not accept the sticker or the poll
+  # Texts for attachments that are not sent as media, voice and video_note are used with only_note, poll_text when Telegram did not accept the poll
   attachments:
     sticker: '[Стикер]'
+    voice: '[Голосовое сообщение]'
+    video_note: '[Видеосообщение]'
     contact: 'Контакт: {{.Name}}{{if .Phone}}, {{.Phone}}{{end}}'
     location: '[Геопозиция]'
     poll: '[Опрос]'
@@ -665,11 +673,23 @@ If a template has a syntax error, the bot reports it at startup and does not sta
 
 ### Other attachments
 
-Other attachments are carried over with what Telegram has for them, the rest is added to the text of the message. A sticker, a poll, a location and a contact card are sent right after the message with the name and time. The texts are configured in the `message_format.attachments` section.
+Other attachments are carried over with what Telegram has for them, the rest is added to the text of the message. Stickers, voice and video messages, polls, locations and contact cards cannot have a caption with the sender in Telegram. How to send them is set by `attachments_without_caption`, for all accounts or for each one:
+
+| Value | What comes to Telegram |
+|---|---|
+| `with_sender` (default) | a message with the sender and time, then the attachment |
+| `only_attachment` | only the attachment, without the sender and time |
+| `only_note` | only a message with the sender, time and a note, e.g. `[Стикер]` |
+
+If the message has text or other attachments, with `only_attachment` the message with the sender is still sent, so that nothing is lost. The bot remembers all sent parts, so when a message is deleted in MAX they are deleted together (with `save_deleted: false`).
+
+The texts are configured in the `message_format.attachments` section.
 
 | In MAX | In Telegram |
 |---|---|
-| a sticker | a sticker without animation, or a picture if Telegram did not accept it |
+| a sticker | the same sticker, an animated one stays animated, or a picture if Telegram did not accept it |
+| a round video message | a video message, or a regular video if Telegram did not accept it |
+| a GIF | a video without sound |
 | a location | a note in the text and a point on the map |
 | a contact | the name and phone in the text, and a contact card too if the phone is known |
 | a poll | a Telegram poll with the same answers, or text if Telegram did not accept it. Votes in MAX and Telegram are not linked |
@@ -677,9 +697,15 @@ Other attachments are carried over with what Telegram has for them, the rest is 
 | a link preview | the link, if it is not in the text of the message |
 | bot buttons with links | the same buttons under the message, or links in the text under an album. Other buttons are not carried over |
 
+### Long messages
+
+In Telegram a message cannot be longer than 4096 characters and a media caption cannot be longer than 1024. By default (`truncate_long_messages: true`) text that does not fit is truncated, and with `false` such a message is not sent.
+
+To lose nothing, enable `split_long_messages: true`: the beginning of the text stays in the main message or the caption, and the rest comes in the next messages. The text is split at lines or spaces, the formatting is kept, and bot buttons are placed under the last part. When the message is edited in MAX, all parts are updated, extra ones are deleted and missing ones are added as a reply to the main message. When it is deleted with `save_deleted: false`, all parts are deleted.
+
 ### Deleted messages
 
-With `save_deleted: true` a message deleted in MAX stays in Telegram with a note about the time of deletion. For some deletions MAX sends only the message IDs, so the bot remembers the last 3000 messages of the account. If the text of the message is no longer in memory, for example after a restart, the bot replies to it with a note from the `message_format.deleted` template instead of editing it. With `save_deleted: false` the message is deleted from Telegram.
+With `save_deleted: true` a message deleted in MAX stays in Telegram with a note about the time of deletion. For some deletions MAX sends only the message IDs, so the bot remembers the last 3000 messages of the account. If the text of the message is no longer in memory, for example after a restart, the bot replies to it with a note from the `message_format.deleted` template instead of editing it. Attachments sent without the sender (`only_attachment`) are marked in the same way. With `save_deleted: false` the message is deleted from Telegram.
 
 ### Saving media to disk
 
@@ -1035,6 +1061,7 @@ Then replace `image: ghcr.io/mochensky/max2tg:latest` with `image: max2tg` in `d
 │   ├── telegram_limiter.go - keeping to the Telegram limits
 │   ├── telegram_to_max.go  - sending messages from Telegram to MAX
 │   ├── telegram_updates.go - receiving messages from Telegram
+│   ├── text.go             - length, truncation and splitting of text
 │   ├── tzdata.go           - embedded timezone data
 │   ├── utils.go            - downloading media from MAX
 │   ├── version.go          - update check
